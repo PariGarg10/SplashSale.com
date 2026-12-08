@@ -167,13 +167,24 @@ button.icon { background: var(--bg); color: var(--text-2); padding: 0; }
 .timeline .meta { color: var(--text-2); }
 
 /* invariants */
-.checks { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
-.checks li { background: var(--bg); border-radius: 10px; padding: 12px; font-size: 12px; display: grid; gap: 6px; align-content: start; }
+.checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.checks li { background: var(--bg); border-radius: 10px; padding: 10px 12px; font-size: 12px;
+             display: grid; grid-template-columns: 130px 1fr; gap: 10px; align-items: center; }
 .checks li.ok { background: var(--good-bg); }
 .checks li.bad { background: var(--bad-bg); }
 .checks .state { font-weight: 700; }
 .checks li.ok .state { color: var(--good); }
 .checks li.bad .state { color: var(--bad); }
+
+/* failover */
+.mini-kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.mini-kpis div { background: var(--bg); border-radius: 10px; padding: 10px 12px; display: grid; gap: 2px; align-content: start; }
+.mini-kpis b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.mini-kpis span { font-size: 12px; color: var(--text-2); }
+.takeovers { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 12px; }
+.takeovers li { display: grid; grid-template-columns: 80px 1fr 90px; gap: 8px; padding: 7px 10px;
+                border-radius: 8px; background: var(--bg); align-items: center; }
+.takeovers li.muted { display: block; background: none; padding: 0; }
 
 .tooltip { position: fixed; pointer-events: none; background: #191919; color: #fff; font-size: 12px;
            padding: 8px 10px; border-radius: 8px; z-index: 10; box-shadow: 0 4px 14px rgba(0,0,0,.18); }
@@ -181,7 +192,7 @@ button.icon { background: var(--bg); color: var(--text-2); padding: 0; }
 @media (max-width: 960px) {
   .kpis { grid-template-columns: repeat(2, 1fr); }
   .grid { grid-template-columns: 1fr; }
-  .checks { grid-template-columns: 1fr 1fr; }
+  .mini-kpis { grid-template-columns: 1fr; }
   .topbar { flex-direction: column; align-items: flex-start; padding: 14px 18px; }
   main { padding: 18px; }
 }

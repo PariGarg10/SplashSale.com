@@ -10,6 +10,7 @@ in the middle of a checkout.
 
 * Design document: [`docs/DESIGN.md`](docs/DESIGN.md)
 * Every decision explained in plain words: [`docs/DEFENCE.md`](docs/DEFENCE.md)
+* Alternatives I considered and rejected: [`docs/DECISIONS.md`](docs/DECISIONS.md)
 
 ## Run it
 
@@ -35,29 +36,46 @@ chaos run doesn't have to wait 5 minutes for abandoned carts to expire.
 
 ## Prove it works
 
+One command runs every proof below and writes a single HTML report with a pass/fail
+line for each Definition-of-Done item:
+
 ```bash
-make test         # 44 automated tests against a real Postgres (in Docker)
+make report       # tests + scenarios + chaos run + benchmarks -> harness/out/report.html
+```
+
+Or one at a time:
+
+```bash
+make test         # 45 automated tests against a real Postgres (in Docker)
 make scenarios    # the 7 worked examples from the problem, live, PASS/FAIL each
 make crash-demo   # kill app1 right after payment; app2 finishes the order
 make chaos        # Definition of Done: 5,000 checkouts + kill -9 + replay + invariants
 make bench-alloc  # our allocation vs greedy on 1,500 orders
 make bench-hot    # hot-SKU throughput: 1 bucket vs 8 buckets
+make lint         # ruff, same as CI
 ```
+
+CI (`.github/workflows/ci.yml`) runs lint, the full test suite against Postgres, an
+"allocation must beat greedy" gate, and a `docker compose up` smoke test on every push.
+
+The chaos checker also compares **what clients were told** with what the database holds:
+no `201` without a confirmed order, no `402` that charged a card, no `409` that created an
+order, and every `202` resolved in the end.
 
 Without `make`, each target is a plain command, for example
 `docker compose run --rm harness python scenarios.py` or `harness/chaos.sh 5000 app1`.
 
-### Results on my machine
+### Results on my machine (from `make report`)
 
 | check | result |
 |---|---|
-| automated tests | 43 passed, 1 skipped (a declined order never reaches allocation) |
+| automated tests | 44 passed, 1 skipped (a declined order never reaches allocation) |
 | worked examples | 7/7 PASS; crash demo: `PAID` by app1 → `CONFIRMED` by app2 |
-| 5,000 checkouts, app1 killed at 8 s | 0 gave up; 5 requests retried in transit |
-| replay 500 keys | 500/500 identical, orders 813 → 813 |
-| invariants after holds expire | 8/8 PASS, reserved = 0, revenue 8,293,873 = captured 8,293,873 |
+| 5,000 checkouts, app1 killed at 8 s | 0 gave up; 98 requests retried with the same key (502s while app1 was down) |
+| replay 500 keys | 500/500 identical, orders 821 → 821 |
+| invariants after holds expire | 13/13 PASS (incl. 5 client-view checks), reserved = 0, revenue 8,336,366 = captured 8,336,366 |
 | allocation split rate (greedy → ours) | 96.1% → 58.8% realistic; 99.2% → 0.0% trap carts |
-| hot SKU, 64 buyers, 8 buckets | 4.3× throughput (cloud-like 3 ms commit), 2.5× raw |
+| hot SKU, 64 buyers, 8 buckets | 3.2–4.3× throughput across runs (cloud-like 3 ms commit), 2.5× raw |
 
 ## API
 
@@ -84,7 +102,7 @@ app/        the service (see DESIGN.md §2 for what each module does)
 mockpay/    mock payment provider: 15% decline, 5% timeout (half of those still charge)
 harness/    data generator, load, chaos, replay, invariant checker, benchmarks, scenarios
 tests/      pytest: allocation (incl. property test vs brute force), races, saga, recovery, chaos
-docs/       DESIGN.md, DEFENCE.md
+docs/       DESIGN.md, DEFENCE.md, DECISIONS.md
 ```
 
 ## Known limits

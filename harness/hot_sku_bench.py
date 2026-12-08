@@ -21,9 +21,9 @@ import time
 import uuid
 
 import psycopg
+from common import DATABASE_URL, SCHEMA, banner, percentile, save_result
 
 from app import db, reservations
-from common import DATABASE_URL, SCHEMA, banner, percentile
 
 BENCH_DB = "holdfast_bench"
 
@@ -107,6 +107,9 @@ def main():
         print(f"  {buckets:>8} {rate:>10.0f} {p50 * 1000:>9.1f} {p95 * 1000:>9.1f}")
     gain = rows[1][1] / rows[0][1]
     print(f"\n  throughput gain with {args.buckets} buckets: {gain:.2f}x")
+    save_result("hot", gain > 1.5, buyers=buyers, commit_ms=args.commit_ms, gain=round(gain, 2),
+                rows=[{"buckets": b, "holds_per_s": round(r), "p50_ms": round(p50 * 1000, 1),
+                       "p95_ms": round(p95 * 1000, 1)} for b, r, p50, p95 in rows])
     with psycopg.connect(DATABASE_URL, autocommit=True) as admin:
         admin.execute(f"DROP DATABASE IF EXISTS {BENCH_DB} WITH (FORCE)")
 

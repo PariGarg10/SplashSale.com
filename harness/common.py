@@ -2,6 +2,7 @@
 import json
 import os
 import statistics
+import time
 from pathlib import Path
 
 import httpx
@@ -39,9 +40,16 @@ def write_jsonl(path: Path, rows):
             f.write(json.dumps(row) + "\n")
 
 
-def read_jsonl(path: Path):
-    with path.open() as f:
+def read_jsonl(path: Path | str):
+    with Path(path).open() as f:
         return [json.loads(line) for line in f if line.strip()]
+
+
+def save_result(name: str, ok: bool, **data) -> None:
+    """Machine-readable result for report.py: out/<name>.json."""
+    OUT.mkdir(parents=True, exist_ok=True)
+    payload = {"name": name, "ok": ok, "at": time.strftime("%Y-%m-%d %H:%M:%S"), **data}
+    (OUT / f"{name}.json").write_text(json.dumps(payload, indent=2, default=str))
 
 
 def banner(title):

@@ -15,9 +15,10 @@ import math
 import random
 import time
 
-from app.allocation import Node, best_plan, greedy
-from common import banner, percentile
+from common import banner, percentile, save_result
 from generate import build
+
+from app.allocation import Node, best_plan, greedy
 
 
 def network(seed: int):
@@ -82,6 +83,7 @@ def evaluate(name, orders, where, avail):
         stats["better"] += plan.cost() < base.cost()
         assert plan.cost() <= base.cost(), "search must never lose to greedy"
 
+    stats["p95_ms"] = round(percentile(times, 95) * 1000, 2)
     n = stats["orders"]
     print(f"\n{name}: {n} orders")
     print(f"  {'':22}{'greedy':>12}{'ours':>12}")
@@ -106,6 +108,8 @@ def main():
     trap = evaluate("trap carts", trap_orders(rng, where, avail, args.orders // 2), where, avail)
     ok = all(s["ours_split"] < s["greedy_split"] for s in (real, trap))
     print("\nRESULT:", "PASS (strictly below greedy)" if ok else "CHECK")
+    save_result("alloc", ok, realistic=real, trap=trap)
+    raise SystemExit(0 if ok else 1)
 
 
 if __name__ == "__main__":

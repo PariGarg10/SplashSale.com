@@ -6,8 +6,8 @@ from psycopg import errors
 
 from app import db
 from app.errors import AppError
-from app.workers import Workers
 from app.saga import SagaRunner
+from app.workers import Workers
 
 from .conftest import assert_invariants, expire_all_holds, seed, stock_of
 

@@ -20,8 +20,16 @@ sleep 1
 docker compose ps app1 --format '{{.Name}}: {{.State}} {{.Status}}'
 
 echo "== client retries with the same key through the load balancer"
-curl -s -w "\nHTTP %{http_code}\n" -H "Idempotency-Key: $KEY" \
-  -H 'Content-Type: application/json' -d "$BODY" localhost:8080/checkout
+# Right after a kill, nginx may still pick the dead replica once and answer 502.
+# A real client retries a 502 with the same key; that is exactly what keys make safe.
+for attempt in 1 2 3 4 5; do
+  CODE=$(curl -s -o /tmp/crash_demo_body -w "%{http_code}" -H "Idempotency-Key: $KEY" \
+    -H 'Content-Type: application/json' -d "$BODY" localhost:8080/checkout)
+  echo "attempt $attempt: HTTP $CODE"
+  [ "$CODE" != 502 ] && break
+  sleep 1
+done
+cat /tmp/crash_demo_body; echo
 
 ORDER=$(curl -s -H "Idempotency-Key: $KEY" -H 'Content-Type: application/json' -d "$BODY" \
   localhost:8080/checkout | python3 -c 'import json,sys; print(json.load(sys.stdin)["order_id"])')

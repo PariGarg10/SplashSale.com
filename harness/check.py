@@ -12,13 +12,13 @@ And for money, against the payment provider's own ledger:
 
   python check.py               # check now
   python check.py --wait 400    # first wait (up to 400 s) for holds to expire and sagas to finish
+  python check.py --client-results out/results.jsonl
 """
 import argparse
 import time
 
 import httpx
-
-from common import PAYMENT_URL, banner, connect
+from common import PAYMENT_URL, banner, connect, read_jsonl, save_result
 
 PER_NODE = """
 WITH s AS (
@@ -62,9 +62,46 @@ def wait_until_quiet(conn, seconds: int) -> None:
     print("gave up waiting; checking anyway")
 
 
+def client_view_checks(conn, results_path) -> list[tuple[str, list]]:
+    """Compare what each shopper was told with what the database says now."""
+    sent = [r for r in read_jsonl(results_path) if r["path"] == "/checkout"]
+    rows = conn.execute(
+        """SELECT o.idempotency_key, o.id::text AS order_id, o.status,
+                  COALESCE(json_agg(json_build_object('node', s.node_id, 'sku', s.sku, 'qty', s.qty)
+                           ORDER BY s.node_id, s.sku) FILTER (WHERE s.sku IS NOT NULL), '[]') AS lines
+           FROM orders o LEFT JOIN shipments s ON s.order_id = o.id
+           GROUP BY o.id""").fetchall()
+    db = {r["idempotency_key"]: r for r in rows}
+
+    def shipped(response):
+        return sorted(({"node": s["node"], "sku": i["sku"], "qty": i["qty"]}
+                       for s in response.get("shipments", []) for i in s["items"]),
+                      key=lambda x: (x["node"], x["sku"]))
+
+    phantom = [r["key"] for r in sent if r["status"] == 201 and not (
+        r["key"] in db and db[r["key"]]["status"] == "CONFIRMED"
+        and db[r["key"]]["order_id"] == r["response"]["order_id"]
+        and db[r["key"]]["lines"] == shipped(r["response"]))]
+    declined = [r["key"] for r in sent if r["status"] == 402 and not (
+        r["key"] in db and db[r["key"]]["status"] in ("PAYMENT_DECLINED", "PAYMENT_FAILED"))]
+    ghost = [r["key"] for r in sent if r["status"] == 409 and r["key"] in db]
+    stuck = [r["key"] for r in sent if r["status"] == 202 and (
+        r["key"] not in db or db[r["key"]]["status"] not in ("CONFIRMED", "PAYMENT_FAILED",
+                                                             "PAYMENT_DECLINED", "REFUNDED"))]
+    lost = [r["key"] for r in sent if r["status"] == 0]
+    return [
+        ("every 201 the shopper saw is a confirmed order with the same shipments", phantom),
+        ("every 402 the shopper saw is a failed order", declined),
+        ("every 409 the shopper saw created no order", ghost),
+        ("every 202 'payment unknown' was resolved", stuck),
+        ("no request was lost (client never gave up)", lost),
+    ]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--wait", type=int, default=0)
+    parser.add_argument("--client-results", help="results.jsonl from load.py")
     args = parser.parse_args()
 
     results = []
@@ -91,9 +128,12 @@ def main():
                FROM orders""").fetchone()
         stock = conn.execute(
             "SELECT SUM(sold) AS sold, SUM(reserved) AS reserved FROM stock").fetchone()
+        if args.client_results:
+            results.extend(client_view_checks(conn, args.client_results))
 
     ledger = httpx.get(f"{PAYMENT_URL}/charges", timeout=10).json()
     by_key = {o["payment_key"]: o for o in orders}
+
     def charged_exactly(o):
         entry = ledger.get(o["payment_key"], {})
         return entry.get("status") == "charged" and entry.get("amount_minor") == o["amount_minor"]
@@ -117,6 +157,10 @@ def main():
           f"{'yes' if totals['revenue'] == captured else 'NO'}")
     ok = all(not f for _, f in results) and totals["revenue"] == captured
     print("\nRESULT:", "PASS" if ok else "FAIL")
+    save_result("check", ok,
+                checks=[{"rule": n, "violations": len(f)} for n, f in results],
+                sold=stock["sold"], reserved=stock["reserved"], confirmed=totals["confirmed"],
+                revenue=int(totals["revenue"]), captured=captured)
     raise SystemExit(0 if ok else 1)
 
 

@@ -49,6 +49,34 @@ def invariants() -> dict:
     return {"ok": all(c["violations"] == 0 for c in checks), "checks": checks}
 
 
+def recovery() -> dict:
+    """Evidence of failover: orders finished by a different replica than the one that
+    started them, holds released by the reaper, and payments that had to be reconciled."""
+    counts = db.fetch_one(
+        """SELECT
+             (SELECT COUNT(*) FROM (
+                SELECT order_id FROM order_events GROUP BY order_id
+                HAVING COUNT(DISTINCT split_part(replica, '/', 1)) > 1) x)::int AS rescued,
+             (SELECT COUNT(*) FROM reservations WHERE status = 'EXPIRED')::int AS expired,
+             (SELECT COUNT(DISTINCT order_id) FROM order_events
+              WHERE from_status = 'PAYMENT_UNKNOWN')::int AS reconciled""")
+    # One row per rescued order: its latest step, done by a replica that did not start it.
+    recent = db.fetch_all(
+        """WITH started AS (
+             SELECT DISTINCT ON (order_id) order_id, split_part(replica, '/', 1) AS started_on
+             FROM order_events ORDER BY order_id, id),
+           taken AS (
+             SELECT DISTINCT ON (e.order_id) e.id, e.order_id, e.from_status, e.to_status, e.at,
+                    split_part(e.replica, '/', 1) AS by_replica, s.started_on
+             FROM order_events e JOIN started s USING (order_id)
+             WHERE split_part(e.replica, '/', 1) <> s.started_on
+             ORDER BY e.order_id, e.id DESC)
+           SELECT order_id, from_status, to_status, at, by_replica, started_on
+           FROM taken ORDER BY id DESC LIMIT 4""")
+    return {**counts, "recent": [{**r, "order_id": str(r["order_id"]), "at": r["at"].isoformat()}
+                                 for r in recent]}
+
+
 def summary() -> dict:
     totals = db.fetch_one(
         """SELECT COALESCE(SUM(on_hand), 0)::int AS on_hand,
@@ -87,4 +115,5 @@ def summary() -> dict:
                    for r in recent],
         "replicas": replicas,
         "invariants": invariants(),
+        "recovery": recovery(),
     }

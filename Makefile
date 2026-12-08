@@ -1,7 +1,7 @@
 # Shortcuts. Everything also works with plain docker compose commands (see README).
 TOOL = docker compose run --rm -T harness
 
-.PHONY: up down test scenarios crash-demo chaos load replay check bench-alloc bench-hot logs
+.PHONY: up down test scenarios crash-demo chaos load replay check bench-alloc bench-hot report lint logs
 
 up:            ## start the whole stack (dashboard on http://localhost:8080)
 	docker compose up -d --build
@@ -36,6 +36,12 @@ bench-alloc:   ## our allocation vs greedy on 1,500 test orders
 
 bench-hot:     ## hot-SKU throughput, 1 bucket vs 8 buckets
 	$(TOOL) python hot_sku_bench.py --procs 8 --threads 8 --seconds 10
+
+report:        ## run every proof and write harness/out/report.html (takes ~5 minutes)
+	harness/report.sh
+
+lint:          ## static checks (same as CI)
+	ruff check .
 
 logs:
 	docker compose logs -f app1 app2

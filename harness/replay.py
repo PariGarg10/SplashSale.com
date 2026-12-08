@@ -8,7 +8,7 @@ be identical (status code and body), and the number of orders must not grow.
 import argparse
 import random
 
-from common import OUT, banner, client, connect, read_jsonl
+from common import OUT, banner, client, connect, read_jsonl, save_result
 from load import send
 
 
@@ -42,6 +42,9 @@ def main():
         print(f"  MISMATCH {key}: {old} -> {new}")
     ok = not mismatches and before == after
     print("RESULT:", "PASS" if ok else "FAIL")
+    save_result("replay", ok, sampled=len(sample), identical=len(sample) - len(mismatches),
+                orders_before=before["orders"], orders_after=after["orders"],
+                holds_before=before["holds"], holds_after=after["holds"])
     raise SystemExit(0 if ok else 1)
 
 

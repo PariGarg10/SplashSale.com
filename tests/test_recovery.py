@@ -1,7 +1,7 @@
 """Crash the saga at every step and check another replica finishes the job correctly."""
 import pytest
 
-from app import db, faults
+from app import dashboard, db, faults
 from app.faults import SimulatedCrash
 
 from .conftest import FakeGateway, assert_invariants, recover_everything, seed, stock_of
@@ -59,3 +59,18 @@ def test_recovery_is_logged_with_the_replica_that_did_it(make_shop):
     events = db.fetch_all("SELECT to_status, replica FROM order_events ORDER BY id")
     assert [e["to_status"] for e in events] == ["PENDING", "PAID", "CONFIRMED"]
     assert events[-1]["replica"].startswith("app2/")
+
+
+def test_dashboard_counts_the_rescued_order(make_shop):
+    seed(NODES, [("A", 500)], [("A", "W1", 10, 0, 1)])
+    gw = FakeGateway("charge")
+    shop = make_shop(gw, replica="app1")
+    shop.checkout("normal", lines=[("A", 1)])              # finished by app1 alone
+    faults.arm("after_charge")
+    assert crashes(lambda: shop.checkout("rescued", lines=[("A", 1)]))
+
+    recover_everything(gw, replica="app2")
+
+    rec = dashboard.recovery()
+    assert rec["rescued"] == 1
+    assert rec["recent"][0]["started_on"] == "app1" and rec["recent"][0]["by_replica"] == "app2"

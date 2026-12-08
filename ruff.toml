@@ -1,0 +1,11 @@
+# Lint rules: real bugs (F, B), style basics (E, W), sorted imports (I),
+# modern syntax (UP) and simpler code (SIM). Run with: ruff check .
+line-length = 120
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+ignore = ["SIM117"]   # nested `with pytest.raises` reads clearer in tests
+
+[lint.per-file-ignores]
+"harness/report.py" = ["E501"]   # the HTML template is easier to read unwrapped

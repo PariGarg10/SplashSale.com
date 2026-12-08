@@ -36,6 +36,7 @@ async function refresh() {
     renderStock();
     renderOrders(data.orders, data.recent);
     renderChecks(data.invariants);
+    renderRecovery(data.recovery);
     $("outcome-field").hidden = !data.payment_hints;
     if (!$("lines").children.length) addLine();
   } catch (err) {
@@ -105,6 +106,18 @@ function renderChecks(inv) {
     <li class="${c.violations ? "bad" : "ok"}">
       <span class="state">${c.violations ? `✕ ${c.violations} violation(s)` : "✓ Holds"}</span>
       <span>${esc(c.rule)}</span></li>`).join("");
+}
+
+function renderRecovery(rec) {
+  $("rec-rescued").textContent = fmt.format(rec.rescued);
+  $("rec-expired").textContent = fmt.format(rec.expired);
+  $("rec-reconciled").textContent = fmt.format(rec.reconciled);
+  $("takeovers").innerHTML = rec.recent.map((t) => `
+    <li><span class="mono">${esc(t.order_id.slice(0, 8))}</span>
+      <span>${esc(t.from_status)} → <b>${esc(t.to_status)}</b>:
+        started on ${esc(t.started_on)}, finished by <b>${esc(t.by_replica)}</b></span>
+      <span class="muted">${new Date(t.at).toLocaleTimeString()}</span></li>`).join("")
+    || `<li class="muted">No takeovers yet. Run <span class="mono">make crash-demo</span> or kill a replica during load.</li>`;
 }
 
 // ---------------------------------------------------------------- order inspector

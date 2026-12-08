@@ -14,7 +14,6 @@ import argparse
 import random
 
 import httpx
-
 from common import PAYMENT_URL, SCHEMA, connect
 
 ITEMS = ["Linen shirt", "Denim jacket", "Silk scarf", "Wool coat", "Chelsea boots",

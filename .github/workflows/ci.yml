@@ -1,0 +1,43 @@
+# Runs on every push: lint, the full test suite against a real Postgres,
+# and a quick allocation benchmark that fails if we ever get worse than greedy.
+name: ci
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: holdfast_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgresql://postgres@localhost:5432/holdfast_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt -r requirements-dev.txt ruff
+      - name: lint
+        run: ruff check .
+      - name: tests
+        run: pytest
+      - name: allocation never worse than greedy
+        run: cd harness && PYTHONPATH=.. python alloc_bench.py --orders 300
+
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: docker compose up starts everything
+        run: |
+          docker compose up -d --build
+          for i in $(seq 60); do curl -fsS localhost:8080/ready && break; sleep 2; done
+          curl -fsS localhost:8080/ready
+          docker compose --profile tools run --rm -T harness python scenarios.py
+          docker compose down -v

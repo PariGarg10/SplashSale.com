@@ -96,9 +96,21 @@
       </article>
     </section>
 
-    <section class="panel checks-panel">
-      <header class="panel-head"><h2>Invariants</h2><span class="muted small">re-checked every 2 seconds against the live database</span></header>
-      <ul id="checks" class="checks"></ul>
+    <section class="grid">
+      <article class="panel checks-panel">
+        <header class="panel-head"><h2>Invariants</h2><span class="muted small">re-checked every 2 s on the live database</span></header>
+        <ul id="checks" class="checks"></ul>
+      </article>
+
+      <article class="panel checks-panel">
+        <header class="panel-head"><h2>Failover &amp; recovery</h2><span class="muted small">kill a replica and watch this</span></header>
+        <div class="mini-kpis">
+          <div><b id="rec-rescued">0</b><span>orders rescued by the other replica</span></div>
+          <div><b id="rec-expired">0</b><span>abandoned holds released</span></div>
+          <div><b id="rec-reconciled">0</b><span>unknown payments settled</span></div>
+        </div>
+        <ol id="takeovers" class="takeovers"></ol>
+      </article>
     </section>
   </main>
 

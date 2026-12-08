@@ -11,12 +11,13 @@ import threading
 import time
 import uuid
 
-from common import API_URL, banner, client, connect
+from common import API_URL, banner, client, connect, save_result
 
 APP1_URL = os.getenv("APP1_URL", "http://localhost:8001")
 APP2_URL = os.getenv("APP2_URL", "http://localhost:8002")
 HOME = {"x_km": 0, "y_km": 0}
 results = []
+evidence = []
 
 
 def restock(conn, sku, node, available):
@@ -42,11 +43,12 @@ def scenario(fn):
     def run(conn, http):
         name = fn.__name__.replace("_", " ")
         try:
-            ok, evidence = fn(conn, http)
+            ok, evidence_text = fn(conn, http)
         except Exception as exc:  # noqa: BLE001 - report and keep going
-            ok, evidence = False, f"error: {exc!r}"
+            ok, evidence_text = False, f"error: {exc!r}"
         results.append(ok)
-        print(f"  {'PASS' if ok else 'FAIL'}  {name:22} {evidence}")
+        evidence.append({"scenario": name, "ok": ok, "evidence": evidence_text})
+        print(f"  {'PASS' if ok else 'FAIL'}  {name:22} {evidence_text}")
     return run
 
 
@@ -166,6 +168,7 @@ def main():
             run(conn, http)
     print(f"\n{sum(results)}/{len(results)} passed. The crash scenario runs in crash_demo.sh "
           "(it needs to restart a container).")
+    save_result("scenarios", all(results), scenarios=evidence)
     raise SystemExit(0 if all(results) else 1)
 
 

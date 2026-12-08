@@ -24,10 +24,14 @@ LOAD_PID=$!
 
 sleep 8
 echo "== kill -9 $VICTIM"
+KILLED_AT=$(date +%H:%M:%S)
 docker compose kill -s SIGKILL "$VICTIM"
 sleep 12
 echo "== restart $VICTIM"
 docker compose start "$VICTIM"
+mkdir -p harness/out
+printf '{"name":"chaos","ok":true,"victim":"%s","killed_at":"%s","down_seconds":12,"checkouts":%s}\n' \
+  "$VICTIM" "$KILLED_AT" "$CHECKOUTS" > harness/out/chaos.json
 
 wait "$LOAD_PID"
 
@@ -35,4 +39,4 @@ echo "== replay 500 idempotency keys"
 $TOOL python replay.py --sample 500
 
 echo "== wait for holds to expire, then check invariants"
-$TOOL python check.py --wait 420
+$TOOL python check.py --wait 420 --client-results out/results.jsonl

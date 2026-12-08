@@ -5,8 +5,14 @@ from psycopg import errors
 from app import reservations
 from app.errors import ReservationExpired, ReservationUnavailable
 
-from .conftest import (FakeGateway, assert_invariants, expire_all_holds, recover_everything,
-                       seed, stock_of)
+from .conftest import (
+    FakeGateway,
+    assert_invariants,
+    expire_all_holds,
+    recover_everything,
+    seed,
+    stock_of,
+)
 
 NODES = [("W1", "warehouse", 10, 0), ("W2", "warehouse", 40, 0)]
 SKUS = [("A", 1250), ("B", 400)]

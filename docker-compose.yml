@@ -102,6 +102,9 @@ services:
       testdb: { condition: service_healthy }
     environment:
       TEST_DATABASE_URL: postgresql://holdfast:holdfast@testdb:5432/holdfast_test
+    user: "0"                # so it can write test results into the shared harness/out folder
+    volumes: ["./harness/out:/srv/out"]
+    command: ["pytest", "--junitxml=/srv/out/junit.xml"]
 
   testdb:
     image: postgres:16-alpine

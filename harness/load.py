@@ -17,8 +17,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
-
-from common import OUT, banner, client, percentile, write_jsonl
+from common import OUT, banner, client, percentile, save_result, write_jsonl
 
 RETRYABLE = {500, 502, 503, 504}
 
@@ -54,7 +53,7 @@ def main():
 
     rng = random.Random(args.seed)
     jobs = []
-    for i in range(args.checkouts):
+    for _ in range(args.checkouts):
         abandoned = rng.random() < args.abandon
         body = {"lines": make_cart(rng),
                 "ship_to": {"x_km": rng.randint(0, 1000), "y_km": rng.randint(0, 1000)}}
@@ -92,6 +91,13 @@ def main():
     for name, n in outcome.most_common():
         print(f"  {n:6}  {name}")
     print(f"\nresults written to {OUT / 'results.jsonl'}")
+    save_result("load", True, requests=len(results), seconds=round(took, 1),
+                rps=round(len(results) / took), p50_ms=round(percentile(latencies, 50) * 1000),
+                p95_ms=round(percentile(latencies, 95) * 1000),
+                retried=sum(1 for r in results if r["tries"] > 1),
+                gave_up=sum(1 for r in results if r["status"] == 0),
+                served_by=dict(Counter(r["served_by"] for r in results)),
+                outcomes=dict(outcome.most_common()))
 
 
 if __name__ == "__main__":

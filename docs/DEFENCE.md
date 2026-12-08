@@ -315,7 +315,7 @@ the chaos run: **500/500 replays identical, orders 813 → 813**.
 
 ## 10. Tests (aimed at risk, not happy paths)
 
-44 tests (`tests/`), all against a **real Postgres**, because locks and constraints
+45 tests (`tests/`), all against a **real Postgres**, because locks and constraints
 don't exist in a fake.
 
 | file | what it tries to break |
@@ -324,7 +324,7 @@ don't exist in a fake.
 | `test_reservations.py` | last-unit race on 2 replicas, 200 buyers for 48 units, hot buckets, multi-bucket orders, CHECK constraint, expiry racing checkout |
 | `test_checkout.py` | every payment outcome, unknown → charged / not charged / unreachable, refund path, expired & reused reservations |
 | `test_idempotency.py` | replay, concurrent duplicates, body mismatch, missing key, takeover after crash |
-| `test_recovery.py` | crash at 3 points × 3 payment outcomes; audit log shows who finished |
+| `test_recovery.py` | crash at 3 points × 3 payment outcomes; audit log shows who finished; the dashboard counts the rescued order |
 | `test_chaos.py` | 5 seeds × 160 random buyers on 2 replicas with random crashes, then: stock balances, nothing left reserved, **money adds up exactly** |
 
 The `FakeGateway` in tests behaves like a real provider (idempotent by key, can be
@@ -344,6 +344,43 @@ The `FakeGateway` in tests behaves like a real provider (idempotent by key, can 
 | `scenarios.py` | the 7 worked examples, live |
 | `crash_demo.sh` | the crash worked example, live |
 | `alloc_bench.py`, `hot_sku_bench.py` | the numbers in sections 5 and 7 |
+| `report.sh` + `report.py` | runs all of the above and writes one HTML report (see below) |
+
+### Checking what clients were told (not only the database)
+
+A database can look perfect while the API lied to a customer. So after the chaos run,
+`check.py --client-results` reads every response the load generator got and checks it
+against the database:
+
+* a `201` (confirmed) must have a `CONFIRMED` order behind it, so no **phantom success**,
+* a `402` (payment failed) must have a failed order, with no money kept,
+* a `409` (out of stock) must not have created an order,
+* a `202` (still checking payment) must have ended in a final state,
+* no request is lost.
+
+**If asked "why check the client side?":** the customer only sees the HTTP answer. If we say
+"confirmed" and then cancel, that's a bug even when stock and money add up.
+
+### One-command proof report
+
+`make report` runs the tests, the 7 scenarios, the chaos run and both benchmarks. Each
+script saves a small JSON result in `harness/out/`, and `report.py` turns them into
+`harness/out/report.html`: a table of every Definition-of-Done line with PASS/FAIL and the
+evidence next to it, the completion levels, tests per file, and the benchmark tables.
+
+**Why:** reviewers don't have to trust my README numbers. One command shows them, on
+their own machine.
+
+### CI and lint
+
+`.github/workflows/ci.yml` runs on every push:
+1. `ruff check .` (unused imports, real bugs like unused loop variables, sorted imports),
+2. all tests against a real Postgres service,
+3. the allocation benchmark, which fails the build if we ever do worse than greedy,
+4. `docker compose up`, a `/ready` check, and the live scenarios.
+
+Lint rules are in `ruff.toml`. I picked a small set (bugs, basic style, simpler code)
+and skipped auto-formatting, so the code keeps its hand-written layout.
 
 ---
 
@@ -353,6 +390,16 @@ The `FakeGateway` in tests behaves like a real provider (idempotent by key, can 
 per SKU (sold / reserved / available), orders by status, an order form (with a
 "resend same key" button to show idempotency), the "why these nodes" panel, and the saga
 timeline showing **which replica did each step**.
+
+The **Failover & recovery** panel (bottom right) answers "did a crash lose anything?":
+* **Rescued**: orders started by one replica and finished by another (found from the
+  audit log: more than one replica name in an order's events),
+* **Expired**: holds the reaper gave back,
+* **Reconciled**: "payment unknown" orders that were later settled by asking the provider,
+* a list of the latest takeovers: order, from-status → to-status, *app1 → app2*.
+
+After `make crash-demo` you can watch the counter go up live. That turns "trust me, it
+recovers" into something the panel can see.
 
 Colours: three colours from a palette checked for colour-blind safety. Every status has
 an icon and a label, not colour alone.
@@ -406,6 +453,20 @@ ledger, which my app doesn't control.
 A: Re-planning at payment time, partial fulfilment, a real provider, Postgres HA, an
 outbox for events, multi-currency. See DESIGN.md §7.
 
+**Q: What else did you consider?**
+A: See DECISIONS.md: Redis counters, a global lock, a workflow engine, an ILP solver,
+React. Each one has why I said no and when I'd say yes.
+
+**Q: How do I know your numbers are real?**
+A: Run `make report`. Every number comes from a script, and CI reruns the tests and the
+allocation gate on every push.
+
+**Q: In the chaos run, why did some requests get a 502?**
+A: For about a second after `kill -9`, nginx can still send a request to the dead replica
+and answer 502 before marking it down. The client retries with the **same idempotency
+key**, so a retry can never create a second order or a second charge. The checker proves
+it: no request was lost, and every answer matches the database.
+
 **Q: What would break first at 10× load?**
 A: The single Postgres primary (connections and WAL writes). Next steps: PgBouncer, more
 buckets for hot SKUs, and moving the dashboard queries to a read replica.
@@ -417,5 +478,5 @@ buckets for hot SKUs, and moving the dashboard queries to a read replica.
 * 1,219 units sellable across 50 SKUs; 205 nodes; 8 buckets on 5 hot SKUs
 * 5,000 checkouts, kill -9 mid-run: **0 lost**, 500/500 replays identical
 * allocation split rate **96% → 59%** (realistic), **99% → 0%** (traps), p95 < 0.5 ms
-* hot SKU: **4.3×** throughput with 8 buckets (cloud-like disk)
+* hot SKU: **3.2–4.3×** throughput with 8 buckets (cloud-like disk; varies run to run)
 * lease 15 s · hold 5 min · reaper every 1 s · recovery every 2 s · payment timeout 1.5 s

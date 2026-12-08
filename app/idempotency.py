@@ -11,6 +11,7 @@ The same key with a different request body is rejected with 422.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import time
@@ -113,12 +114,10 @@ def _store(scope, key, owner, resp: Response) -> Response:
 
 
 def _forget(scope, key, owner) -> None:
-    try:
+    with contextlib.suppress(Exception):  # the claim lease will expire anyway
         db.fetch_one(
             """DELETE FROM idempotency_keys
                WHERE scope = %s AND key = %s AND owner = %s AND state = 'IN_PROGRESS'
                RETURNING key""",
             (scope, key, owner),
         )
-    except Exception:  # noqa: BLE001 - the claim lease will expire anyway
-        pass
