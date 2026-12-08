@@ -108,7 +108,9 @@ def test_check_violation_in_hold_becomes_shortage(clean, monkeypatch):
     assert stock_of("A", "W1") == {"available": 3, "reserved": 0, "sold": 0}
 
 
-def test_check_violation_at_checkout_is_409_not_500(make_shop, gateway, monkeypatch):
+def test_check_violation_at_checkout_is_never_a_500(make_shop, gateway, monkeypatch):
+    """The CHECK fires on every try while stock still exists: the answer is a retryable
+    503 BUSY (never a 500), nothing is charged and nothing stays held."""
     seed(NODES, [("A", 100)], [("A", "W1", 3, 0, 1)])
     shop = make_shop(gateway)
     real_hold = inventory._hold
@@ -118,7 +120,7 @@ def test_check_violation_at_checkout_is_409_not_500(make_shop, gateway, monkeypa
     monkeypatch.setattr(inventory, "_SKIP_BUSY", _UNGUARDED)
     monkeypatch.setattr(inventory, "_hold", overshoot)
 
-    assert _status(lambda: shop.checkout("k1", lines=[("A", 1)])) == 409
+    assert _status(lambda: shop.checkout("k1", lines=[("A", 1)])) == 503
     assert order_count() == 0 and not gateway.captured()
     assert stock_of("A", "W1") == {"available": 3, "reserved": 0, "sold": 0}
 

@@ -56,10 +56,10 @@ tries it on purpose (`test_check_constraint_is_the_last_line_of_defence`).
 
 **And the customer still gets a sensible answer.** `hold()` runs inside a savepoint and
 catches that CHECK error, turning it into `Shortage` ("this node ran out"). The caller
-then re-plans, or answers **409 out of stock**, never a **500**. The savepoint matters:
-without it, one failed statement would poison the whole transaction. Tests simulate the
-bug (an UPDATE missing its `available >= qty` guard) and check for a 409, no order, no
-charge, and stock unchanged.
+then re-plans, and in the end answers **409 out of stock** or **503 busy** (below), never
+a **500**. The savepoint matters: without it, one failed statement would poison the whole
+transaction. Tests simulate the bug (an UPDATE missing its `available >= qty` guard) and
+check for no 500, no order, no charge, and stock unchanged.
 
 ---
 
@@ -85,8 +85,18 @@ sees `available = 0`, and updates nothing → we answer **409 OUT_OF_STOCK**.
 
 **Plan first, then hold.** Planning reads stock **without locks** (fast). Then `hold()`
 tries to take the units. If someone took them in between, `hold()` raises `Shortage`,
-the transaction is rolled back, and we plan again with fresh numbers (up to 4 times,
-then 409). This is called *optimistic planning, pessimistic holding*.
+the transaction is rolled back, and we plan again with fresh numbers (up to 6 times).
+This is called *optimistic planning, pessimistic holding*.
+
+**Busy is not sold out.** In a stampede, other buyers can take the exact rows we planned
+on 6 times in a row while another store still has plenty. Answering 409 then would be
+wrong, and worse, the 409 would be saved against the key, so the shopper could never get
+past it. So after the last try we read stock again: if **no** plan covers the cart, it's
+a real **409 OUT_OF_STOCK**. If one does, the answer is **503 BUSY** with `Retry-After: 1`,
+and it is **not** saved against the key, so a retry with the same key runs again (the load
+test, the dashboard and any sensible client retry 503 with the same key). Metric:
+`holdfast_busy_total`. Test: 60 buyers on 2 replicas fight over a warehouse's 20 units
+while a store has 500: all 60 get their unit, none sees a 409.
 
 **No deadlocks:** a deadlock is when A waits for B and B waits for A. I prevent it by
 always touching rows **in the same order**: sorted by `(sku, node, bucket)`. If everyone
@@ -347,7 +357,7 @@ don't exist in a fake.
 | file | what it tries to break |
 |---|---|
 | `test_allocation.py` | worked examples, safety stock, splitting, determinism, budget, **property test vs brute force**, more than 24 candidate nodes (still valid, never worse than greedy) |
-| `test_reservations.py` | last-unit race on 2 replicas, 200 buyers for 48 units, hot buckets, multi-bucket orders, CHECK constraint (and its 409, not 500), expiry racing checkout |
+| `test_reservations.py` | last-unit race on 2 replicas, 200 buyers for 48 units, hot buckets, multi-bucket orders, CHECK constraint (never a 500), losing every race while stock exists is 503 BUSY not 409 (`test_busy.py`), expiry racing checkout |
 | `test_checkout.py` | every payment outcome, unknown → charged / not charged / unreachable, refund path, expired & reused reservations, stuck unknown payments flagged after 10 checks / 10 minutes |
 | `test_idempotency.py` | replay, concurrent duplicates, body mismatch, missing key, takeover after crash, **two replicas retrying a dead owner's key at every crash point**, replayed 202 |
 | `test_recovery.py` | crash at 3 points × 3 payment outcomes; audit log shows who finished; the dashboard counts the rescued order |

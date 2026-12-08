@@ -58,8 +58,11 @@ def execute(scope: str, key: str | None, payload: dict, owner: str, handler) -> 
 def _run(scope, key, owner, handler) -> Response:
     try:
         resp = handler()
-    except AppError as exc:                   # a business answer (e.g. 409): keep it
-        resp = Response(exc.status, exc.body())
+    except AppError as exc:
+        if not exc.store:                     # "busy, try again": the retry must run again
+            _forget(scope, key, owner)
+            raise
+        resp = Response(exc.status, exc.body())   # a business answer (e.g. 409): keep it
     except SimulatedCrash:
         raise                                 # behave like kill -9: leave the claim as is
     except BaseException:

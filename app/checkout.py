@@ -5,12 +5,12 @@ finds what the first run created instead of creating it again.
 """
 from __future__ import annotations
 
-from . import db, faults, inventory, metrics, orders, reservations
-from .errors import OutOfStock
+from . import allocation, db, faults, inventory, metrics, orders, reservations
+from .errors import Busy, OutOfStock
 from .idempotency import Response
 from .saga import SagaRunner, new_owner
 
-PLAN_ATTEMPTS = 4   # re-plan this many times if other buyers take the stock we planned on
+PLAN_ATTEMPTS = 6   # re-plan this many times if other buyers take the stock we planned on
 
 
 class Shop:
@@ -22,7 +22,8 @@ class Shop:
     def reserve(self, key: str, lines, ship_to) -> Response:
         row = self._plan_and_hold(
             lambda cur: reservations.create(cur, key=f"r:{key}", lines=lines,
-                                            ship_to=ship_to, ttl_s=self.ttl_s))
+                                            ship_to=ship_to, ttl_s=self.ttl_s),
+            lines, ship_to)
         metrics.RESERVATIONS.labels("held").inc()
         metrics.SHIPMENTS.observe(row["plan"]["shipments"])
         return Response(201, reservations.to_json(row))
@@ -45,14 +46,19 @@ class Shop:
                                  amount_minor=_price(cur, held["lines"]), owner=owner,
                                  lease_s=self.runner.lease_s, payment_hint=hint)
 
-        order_id = self._plan_and_hold(open_order)
+        order_id = self._plan_and_hold(open_order, lines, ship_to)
         self.runner.drive(order_id, owner=owner)
         faults.point("before_response")
         body = orders.view(order_id)
         return Response(orders.http_status(body["status"]), body)
 
-    def _plan_and_hold(self, fn):
-        """Run fn in a transaction; if stock moved between planning and holding, re-plan."""
+    def _plan_and_hold(self, fn, lines=None, ship_to=None):
+        """Run fn in a transaction; if stock moved between planning and holding, re-plan.
+
+        Losing the race on every try does not mean sold out: under heavy load other buyers
+        can keep taking the exact rows we planned on while another node still has stock.
+        So after the last try we look again. If some plan still covers the cart, the answer
+        is 503 BUSY (retry with the same key), not a 409 that would be stored for good."""
         def counted(cur):
             try:
                 return fn(cur)
@@ -62,11 +68,22 @@ class Shop:
         try:
             return db.run_in_tx(counted, retry_on=(inventory.Shortage,), attempts=PLAN_ATTEMPTS)
         except inventory.Shortage as exc:
+            if lines and _still_coverable(lines, ship_to):
+                metrics.BUSY.inc()
+                raise Busy("stock is changing fast; retry with the same Idempotency-Key") from None
             metrics.RESERVATIONS.labels("out_of_stock").inc()
             raise OutOfStock(f"not enough stock for {exc.sku}", sku=exc.sku) from None
         except OutOfStock:
             metrics.RESERVATIONS.labels("out_of_stock").inc()
             raise
+
+
+def _still_coverable(lines, ship_to) -> bool:
+    """Fresh read: could some plan cover this cart right now?"""
+    need = allocation.merge_lines(lines)
+    with db.transaction() as cur:
+        nodes = reservations.candidate_nodes(cur, need, ship_to)
+    return allocation.best_plan(need, nodes) is not None
 
 
 def _price(cur, lines: list[dict]) -> int:

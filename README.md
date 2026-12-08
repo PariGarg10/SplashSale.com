@@ -122,7 +122,9 @@ Every write needs an `Idempotency-Key` header.
 
 Checkout answers: `201 CONFIRMED`, `402 PAYMENT_DECLINED / PAYMENT_FAILED`,
 `202 PAYMENT_UNKNOWN` (still resolving; poll the order), `409 OUT_OF_STOCK`,
-`410 RESERVATION_EXPIRED`, `422 IDEMPOTENCY_KEY_REUSED`.
+`410 RESERVATION_EXPIRED`, `422 IDEMPOTENCY_KEY_REUSED`, and `503 BUSY` with
+`Retry-After: 1`: we lost the race for stock on every try but stock still exists. A
+`BUSY` is not saved against the key, so retry with the **same** key and it runs again.
 
 **Errors** always have the same shape: `{"error": "CODE", "message": "what went wrong"}`,
 sometimes with extra fields (`sku` for `OUT_OF_STOCK`). A body that fails validation gets

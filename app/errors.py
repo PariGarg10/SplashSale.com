@@ -46,3 +46,11 @@ class MissingIdempotencyKey(AppError):
 
 class RequestInProgress(AppError):
     status, code = 409, "REQUEST_IN_PROGRESS"
+
+
+class Busy(AppError):
+    """We lost the race for stock on every try, but stock still exists. Not saved against
+    the key, so retrying with the same key runs the request again."""
+    status, code = 503, "BUSY"
+    store = False
+    retry_after_s = 1
