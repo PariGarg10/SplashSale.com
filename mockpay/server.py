@@ -94,6 +94,13 @@ async def ledger():
     return charges
 
 
+@app.delete("/charges")
+async def reset():
+    """Harness only: forget everything (used when the demo data is reset)."""
+    charges.clear()
+    return {"status": "cleared"}
+
+
 @app.get("/health")
 async def health():
     return {"status": "ok"}

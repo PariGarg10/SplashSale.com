@@ -1,0 +1,111 @@
+# `docker compose up` starts everything: Postgres, the mock payment provider, two API
+# replicas and a load balancer. The seed job loads demo stock once, then exits.
+# Dashboard: http://localhost:8080
+
+x-app: &app
+  build: { context: ., target: base }
+  image: holdfast-app
+  restart: "no"            # a killed replica stays down until you start it (chaos demos)
+  depends_on:
+    db: { condition: service_healthy }
+    payments: { condition: service_healthy }
+    seed: { condition: service_completed_successfully }
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready')"]
+    interval: 3s
+    timeout: 3s
+    retries: 20
+
+x-app-env: &app-env
+  DATABASE_URL: postgresql://holdfast:holdfast@db:5432/holdfast
+  PAYMENT_URL: http://payments:9000
+  RESERVATION_TTL_S: ${RESERVATION_TTL_S:-300}
+  ALLOW_PAYMENT_HINT: ${ALLOW_PAYMENT_HINT:-true}
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: holdfast
+      POSTGRES_PASSWORD: holdfast
+      POSTGRES_DB: holdfast
+    command: ["postgres", "-c", "max_connections=200"]
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U holdfast -d holdfast"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  payments:
+    image: holdfast-app
+    build: { context: ., target: base }
+    command: ["uvicorn", "mockpay.server:app", "--host", "0.0.0.0", "--port", "9000", "--no-access-log"]
+    environment:
+      DECLINE_RATE: "0.15"
+      TIMEOUT_RATE: "0.05"
+    ports: ["9000:9000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9000/health')"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  seed:
+    build: { context: ., dockerfile: harness/Dockerfile }
+    image: holdfast-harness
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgresql://holdfast:holdfast@db:5432/holdfast
+      PAYMENT_URL: http://payments:9000
+    command: ["python", "generate.py", "--if-empty"]
+    restart: "no"
+
+  app1:
+    <<: *app
+    environment: { <<: *app-env, REPLICA_ID: app1, CRASH_AT: "${APP1_CRASH_AT:-}", CRASH_RATE: "${APP1_CRASH_RATE:-1}" }
+
+  app2:
+    <<: *app
+    environment: { <<: *app-env, REPLICA_ID: app2 }
+
+  lb:
+    image: nginx:1.27-alpine
+    volumes: ["./nginx.conf:/etc/nginx/conf.d/default.conf:ro"]
+    ports: ["8080:80"]
+    depends_on:
+      app1: { condition: service_started }
+      app2: { condition: service_started }
+
+  # --- tools (not started by `up`) -------------------------------------------------
+  harness:
+    image: holdfast-harness
+    build: { context: ., dockerfile: harness/Dockerfile }
+    profiles: ["tools"]
+    environment:
+      API_URL: http://lb
+      DATABASE_URL: postgresql://holdfast:holdfast@db:5432/holdfast
+      PAYMENT_URL: http://payments:9000
+    volumes: ["./harness/out:/harness/out"]
+
+  tests:
+    build: { context: ., target: test }
+    profiles: ["tools"]
+    depends_on:
+      testdb: { condition: service_healthy }
+    environment:
+      TEST_DATABASE_URL: postgresql://holdfast:holdfast@testdb:5432/holdfast_test
+
+  testdb:
+    image: postgres:16-alpine
+    profiles: ["tools"]
+    environment:
+      POSTGRES_USER: holdfast
+      POSTGRES_PASSWORD: holdfast
+      POSTGRES_DB: holdfast_test
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U holdfast -d holdfast_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30

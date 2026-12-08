@@ -22,8 +22,8 @@ from . import db
 from .errors import AppError, IdempotencyKeyReused, MissingIdempotencyKey, RequestInProgress
 from .faults import SimulatedCrash
 
-CLAIM_LEASE_S = 30
-MAX_WAIT_S = 25.0
+CLAIM_LEASE_S = 15
+MAX_WAIT_S = 20.0
 POLL_S = 0.05
 
 

@@ -43,27 +43,29 @@ def snapshot(cur, skus) -> list[dict]:
 def hold(cur, sku: str, node_id: str, qty: int) -> list[tuple[int, int]]:
     """Move `qty` units of one SKU at one node from available to reserved.
     Returns [(bucket, qty), ...]. Raises Shortage if the node can no longer cover it."""
-    # Fast path: one bucket that has enough and that nobody else is writing right now.
-    # SKIP LOCKED means busy buckets are passed over instead of waited on.
-    cur.execute(
-        """
-        UPDATE stock SET reserved = reserved + %(qty)s
-        WHERE (sku, node_id, bucket) = (
-            SELECT sku, node_id, bucket FROM stock
-            WHERE sku = %(sku)s AND node_id = %(node)s AND available >= %(qty)s
-            ORDER BY random()
-            LIMIT 1
-            FOR NO KEY UPDATE SKIP LOCKED)
-        RETURNING bucket
-        """,
-        {"sku": sku, "node": node_id, "qty": qty},
-    )
-    row = cur.fetchone()
-    if row:
-        return [(row["bucket"], qty)]
+    # 1. One bucket with enough stock that nobody is writing right now (no waiting).
+    # 2. Otherwise wait for ONE such bucket. Waiting on a single row (not all of them)
+    #    is what stops buyers piling up behind each other on a hot SKU.
+    for wait in ("SKIP LOCKED", ""):
+        cur.execute(
+            f"""
+            UPDATE stock SET reserved = reserved + %(qty)s
+            WHERE (sku, node_id, bucket) = (
+                SELECT sku, node_id, bucket FROM stock
+                WHERE sku = %(sku)s AND node_id = %(node)s AND available >= %(qty)s
+                ORDER BY random()
+                LIMIT 1
+                FOR NO KEY UPDATE {wait})
+            RETURNING bucket
+            """,
+            {"sku": sku, "node": node_id, "qty": qty},
+        )
+        row = cur.fetchone()
+        if row:
+            return [(row["bucket"], qty)]
 
-    # Slow path: every bucket is busy, or no single bucket has enough. Lock all buckets
-    # of this pair (in bucket order, so two buyers cannot deadlock) and take from several.
+    # 3. No single bucket has enough: lock all buckets of this pair (in bucket order, so
+    #    two buyers cannot deadlock) and take from several.
     cur.execute(
         """
         SELECT bucket, available FROM stock
