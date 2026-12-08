@@ -1,5 +1,6 @@
 """Idempotency keys: replays, concurrent retries, key misuse, and take-over after a crash."""
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -156,3 +157,22 @@ def test_retry_after_cleanup_still_finds_the_same_order(shop):
 
     assert again.body["order_id"] == first.body["order_id"]
     assert order_count() == 1
+
+
+def test_a_slow_request_keeps_its_claim_so_a_retry_waits_instead_of_taking_over(clean, monkeypatch):
+    """The claim lease is shorter than this handler. Renewals keep it alive, so the retry
+    waits for the first answer instead of running the handler a second time."""
+    monkeypatch.setattr(idempotency, "CLAIM_LEASE_S", 0.6)   # renewed every 0.2 s
+    calls = []
+
+    def slow():
+        calls.append(1)
+        time.sleep(1.5)                                     # 2.5 leases long
+        return idempotency.Response(201, {"n": len(calls)})
+
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(idempotency.execute, "checkout", "slow", {}, "app1/t", slow)
+        time.sleep(0.9)                                     # first lease would be over by now
+        second = pool.submit(idempotency.execute, "checkout", "slow", {}, "app2/t", slow)
+        assert first.result() == second.result() == idempotency.Response(201, {"n": 1})
+    assert len(calls) == 1

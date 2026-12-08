@@ -5,8 +5,10 @@ stored (DONE). A retry with the same key:
   * gets the stored response if the first call finished,
   * waits for it if the first call is still running,
   * takes over if the first call's replica died (its claim lease ran out).
-Taking over is safe because handlers are themselves keyed: they find the reservation or
-order the first attempt already created instead of making a second one.
+While the handler runs, its claim is renewed every few seconds, so a slow but alive request
+is never taken over; only a dead one (no more renewals) is. Taking over is safe anyway,
+because handlers are themselves keyed: they find the reservation or order the first
+attempt already created instead of making a second one.
 The same key with a different request body is rejected with 422.
 """
 from __future__ import annotations
@@ -14,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import threading
 import time
 from dataclasses import dataclass
 
@@ -56,19 +59,39 @@ def execute(scope: str, key: str | None, payload: dict, owner: str, handler) -> 
 
 
 def _run(scope, key, owner, handler) -> Response:
+    done = threading.Event()
+    threading.Thread(target=_keep_claim, args=(scope, key, owner, done), daemon=True).start()
     try:
-        resp = handler()
+        resp = _call(scope, key, owner, handler)
+    finally:
+        done.set()                            # stop renewing (a crash stops it too)
+    return _store(scope, key, owner, resp)
+
+
+def _call(scope, key, owner, handler) -> Response:
+    try:
+        return handler()
     except AppError as exc:
         if not exc.store:                     # "busy, try again": the retry must run again
             _forget(scope, key, owner)
             raise
-        resp = Response(exc.status, exc.body())   # a business answer (e.g. 409): keep it
+        return Response(exc.status, exc.body())   # a business answer (e.g. 409): keep it
     except SimulatedCrash:
         raise                                 # behave like kill -9: leave the claim as is
     except BaseException:
         _forget(scope, key, owner)            # unexpected failure: let a retry run again
         raise
-    return _store(scope, key, owner, resp)
+
+
+def _keep_claim(scope, key, owner, done: threading.Event) -> None:
+    """Push our claim's lease forward while the handler is still running."""
+    while not done.wait(CLAIM_LEASE_S / 3):
+        with contextlib.suppress(Exception):  # a missed renewal only risks a safe take-over
+            db.fetch_one(
+                """UPDATE idempotency_keys SET lease_until = now() + make_interval(secs => %s)
+                   WHERE scope = %s AND key = %s AND owner = %s AND state = 'IN_PROGRESS'
+                   RETURNING key""",
+                (CLAIM_LEASE_S, scope, key, owner))
 
 
 def _claim(scope, key, digest, owner) -> dict | None:
