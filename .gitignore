@@ -3,5 +3,7 @@ __pycache__/
 .pytest_cache/
 .hypothesis/
 .venv/
-harness/out/
+harness/out/*
+# keep the latest proof report in git (make report rewrites it)
+!harness/out/report.html
 *.zip

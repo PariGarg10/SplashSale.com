@@ -71,15 +71,18 @@ Without `make`, each target is a plain command, for example
 
 ### Results on my machine (from `make report`)
 
+The full report is committed: [`harness/out/report.html`](harness/out/report.html)
+(download and open it in a browser; `make report` regenerates it).
+
 | check | result |
 |---|---|
-| automated tests | 44 passed, 1 skipped (a declined order never reaches allocation) |
+| automated tests | 55 passed, 1 skipped (a declined order never reaches allocation) |
 | worked examples | 7/7 PASS; crash demo: `PAID` by app1 → `CONFIRMED` by app2 |
-| 5,000 checkouts, app1 killed at 8 s | 0 gave up; 98 requests retried with the same key (502s while app1 was down) |
-| replay 500 keys | 500/500 identical, orders 821 → 821 |
-| invariants after holds expire | 13/13 PASS (incl. 5 client-view checks), reserved = 0, revenue 8,336,366 = captured 8,336,366 |
+| 5,000 checkouts, app1 killed at 8 s | 0 gave up; 4 requests retried with the same key (502s while app1 was down); app1 served 1,228, app2 3,772 |
+| replay 500 keys | 500/500 identical, orders 806 → 806 |
+| invariants after holds expire | 13/13 PASS (incl. 5 client-view checks), reserved = 0, revenue 8,396,359 = captured 8,396,359 |
 | allocation split rate (greedy → ours) | 96.1% → 58.8% realistic; 99.2% → 0.0% trap carts |
-| hot SKU, 64 buyers, 8 buckets | 3.2–4.3× throughput across runs (cloud-like 3 ms commit), 2.5× raw |
+| hot SKU, 64 buyers, 8 buckets | 3.2–4.3× throughput across runs (3.56× in this run; cloud-like 3 ms commit), 2.5× raw |
 
 ## API
 
