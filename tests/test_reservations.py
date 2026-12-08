@@ -1,0 +1,122 @@
+"""Holds, expiry, and the no-oversell guarantee under real concurrency."""
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from psycopg import errors
+
+from app import db
+from app.errors import AppError
+from app.workers import Workers
+from app.saga import SagaRunner
+
+from .conftest import assert_invariants, expire_all_holds, seed, stock_of
+
+NODES = [("W1", "warehouse", 10, 0), ("W2", "warehouse", 40, 0), ("S7", "store", 5, 0)]
+
+
+def test_hold_then_expire_returns_stock_without_any_api_call(make_shop, gateway):
+    # Worked example "hold and expiry".
+    seed(NODES, [("A", 1000)], [("A", "W1", 10, 0, 1)])
+    shop = make_shop(gateway)
+
+    shop.reserve("cart-1", [("A", 3)], (0, 0))
+    assert stock_of("A", "W1") == {"available": 7, "reserved": 3, "sold": 0}
+
+    expire_all_holds()
+    Workers(shop.runner, 1, 1).reap_once()      # what the background reaper does every second
+    assert stock_of("A", "W1") == {"available": 10, "reserved": 0, "sold": 0}
+    assert_invariants()
+
+
+def test_last_unit_goes_to_exactly_one_buyer(make_shop, gateway):
+    # Worked example "last-unit race", with two shops standing in for two replicas.
+    seed(NODES, [("B", 500)], [("B", "W1", 1, 0, 1)])
+    replica1, replica2 = make_shop(gateway, "app1"), make_shop(gateway, "app2")
+
+    with ThreadPoolExecutor(2) as pool:
+        codes = sorted(pool.map(
+            lambda args: _status(lambda: args[0].checkout(args[1], lines=[("B", 1)])),
+            [(replica1, "buyer-1"), (replica2, "buyer-2")]))
+
+    assert codes == [201, 409]
+    assert stock_of("B", "W1")["sold"] == 1
+    assert_invariants()
+
+
+def test_many_buyers_never_oversell(make_shop, gateway):
+    seed(NODES, [("A", 100)], [("A", "W1", 30, 0, 1), ("A", "W2", 20, 2, 1)])
+    shop = make_shop(gateway)
+
+    def buy(i):
+        return _status(lambda: shop.reserve(f"k{i}", [("A", 1)], (0, 0)))
+
+    with ThreadPoolExecutor(40) as pool:
+        codes = list(pool.map(buy, range(200)))
+
+    assert codes.count(201) == 48          # 30 + (20 - 2 safety)
+    assert stock_of("A", "W2")["available"] == 0
+    assert_invariants()
+
+
+def test_hot_sku_buckets_hold_exactly_the_stock(make_shop, gateway):
+    seed(NODES, [("HOT", 100)], [("HOT", "W1", 100, 4, 8)])
+    shop = make_shop(gateway)
+
+    def buy(i):
+        return _status(lambda: shop.reserve(f"h{i}", [("HOT", 1 + i % 3)], (0, 0)))
+
+    with ThreadPoolExecutor(48) as pool:
+        list(pool.map(buy, range(150)))
+
+    s = stock_of("HOT", "W1")
+    assert s["reserved"] + s["available"] == 96
+    assert s["available"] < 3                 # sold out except for an odd unit or two
+    assert_invariants()
+
+
+def test_a_large_line_spans_several_buckets(make_shop, gateway):
+    seed(NODES, [("HOT", 100)], [("HOT", "W1", 16, 0, 8)])   # 2 units per bucket
+    shop = make_shop(gateway)
+    shop.reserve("big", [("HOT", 11)], (0, 0))
+    assert stock_of("HOT", "W1") == {"available": 5, "reserved": 11, "sold": 0}
+
+
+def test_check_constraint_is_the_last_line_of_defence(clean):
+    seed(NODES, [("A", 100)], [("A", "S7", 3, 2, 1)])
+    with pytest.raises(errors.CheckViolation):
+        with db.transaction() as cur:
+            cur.execute("UPDATE stock SET reserved = 2 WHERE sku = 'A' AND node_id = 'S7'")
+
+
+def test_expiry_racing_checkout_never_double_counts(make_shop, gateway):
+    seed(NODES, [("A", 100)], [("A", "W1", 50, 0, 1)])
+    shop = make_shop(gateway)
+    ids = [shop.reserve(f"r{i}", [("A", 1)], (0, 0)).body["reservation_id"] for i in range(30)]
+    # Make the holds run out right now, while checkouts and the reaper race for them.
+    db.fetch_all("UPDATE reservations SET expires_at = now() + interval '40 milliseconds' "
+                 "RETURNING id")
+    reaper = Workers(SagaRunner(gateway, "app2", 15), 1, 1)
+
+    def checkout(i):     # 201 (won the race) and 410 (expired first) are both fine
+        return _status(lambda: shop.checkout(f"c{i}", reservation_id=ids[i]))
+
+    with ThreadPoolExecutor(16) as pool:
+        futures = [pool.submit(checkout, i) for i in range(30)] + \
+                  [pool.submit(reaper.reap_once) for _ in range(5)]
+        codes = [f.result() for f in futures[:30]]
+        for f in futures[30:]:
+            f.result()
+
+    assert set(codes) <= {201, 410}
+
+    reaper.reap_once()
+    assert stock_of("A", "W1")["reserved"] == 0
+    assert_invariants()
+
+
+def _status(call):
+    """Status code of a Shop call, whether it returned or raised a business error."""
+    try:
+        return call().status
+    except AppError as exc:
+        return exc.status

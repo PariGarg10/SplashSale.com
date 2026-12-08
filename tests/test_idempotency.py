@@ -1,0 +1,75 @@
+"""Idempotency keys: replays, concurrent retries, key misuse, and take-over after a crash."""
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from app import db, faults, idempotency
+from app.errors import IdempotencyKeyReused, MissingIdempotencyKey
+from app.faults import SimulatedCrash
+
+from .conftest import assert_invariants, expire_all_leases, order_count, seed
+
+NODES = [("W1", "warehouse", 10, 0)]
+BODY = {"lines": [{"sku": "A", "qty": 1}]}
+
+
+@pytest.fixture
+def shop(make_shop, gateway):
+    seed(NODES, [("A", 999)], [("A", "W1", 50, 0, 1)])
+    return make_shop(gateway)
+
+
+def call(shop, key, body=BODY, owner="app1/t"):
+    lines = [(line["sku"], line["qty"]) for line in body["lines"]]
+    return idempotency.execute("checkout", key, body, owner,
+                               lambda: shop.checkout(key, lines=lines))
+
+
+def test_replay_returns_the_original_response(shop):
+    first = call(shop, "k-77")
+    again = call(shop, "k-77")
+    assert again == first
+    assert order_count() == 1
+
+
+def test_retry_while_first_call_is_running_gets_the_same_order(shop):
+    # Worked example "idempotent replay": ten copies of one request at the same moment.
+    with ThreadPoolExecutor(10) as pool:
+        responses = list(pool.map(lambda i: call(shop, "k-77", owner=f"app{i % 2}/t{i}"), range(10)))
+
+    assert len({(r.status, r.body["order_id"]) for r in responses}) == 1
+    assert order_count() == 1
+    assert_invariants()
+
+
+def test_same_key_with_a_different_body_is_rejected(shop):
+    call(shop, "k-1")
+    with pytest.raises(IdempotencyKeyReused):
+        call(shop, "k-1", {"lines": [{"sku": "A", "qty": 2}]})
+
+
+def test_missing_key_is_rejected(shop):
+    with pytest.raises(MissingIdempotencyKey):
+        call(shop, None)
+
+
+def test_business_errors_are_stored_too(shop):
+    big = {"lines": [{"sku": "A", "qty": 99}]}
+    first = call(shop, "too-many", big)
+    assert first.status == 409
+    assert call(shop, "too-many", big) == first
+
+
+def test_retry_takes_over_after_the_first_replica_died(shop):
+    faults.arm("before_response")               # die after the order is done, before replying
+    with pytest.raises(SimulatedCrash):
+        call(shop, "k-9", owner="app1/dead")
+
+    row = db.fetch_one("SELECT state FROM idempotency_keys WHERE key = 'k-9'")
+    assert row["state"] == "IN_PROGRESS"        # exactly what kill -9 would leave behind
+
+    expire_all_leases()
+    resp = call(shop, "k-9", owner="app2/alive")
+
+    assert resp.status == 201
+    assert order_count() == 1                   # the retry found the order, did not make one

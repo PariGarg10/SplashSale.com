@@ -26,6 +26,7 @@ class FakeGateway:
     def __init__(self, script="charge"):
         self.script = script if callable(script) else (lambda key: script)
         self.ledger: dict[str, str] = {}
+        self.amounts: dict[str, int] = {}
         self.charge_calls = 0
         self.reachable = True
         self._lock = threading.Lock()
@@ -37,6 +38,7 @@ class FakeGateway:
                 state = self.ledger[key]
                 return CHARGED if state == "charged" else DECLINED if state in ("declined", "voided") else UNKNOWN
             outcome = self.script(key)
+            self.amounts[key] = amount_minor
             if outcome == "charge":
                 self.ledger[key] = "charged"
                 return CHARGED
