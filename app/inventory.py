@@ -44,25 +44,21 @@ def hold(cur, sku: str, node_id: str, qty: int) -> list[tuple[int, int]]:
     """Move `qty` units of one SKU at one node from available to reserved.
     Returns [(bucket, qty), ...]. Raises Shortage if the node can no longer cover it."""
     # 1. One bucket with enough stock that nobody is writing right now (no waiting).
-    # 2. Otherwise wait for ONE such bucket. Waiting on a single row (not all of them)
-    #    is what stops buyers piling up behind each other on a hot SKU.
-    for wait in ("SKIP LOCKED", ""):
-        cur.execute(
-            f"""
-            UPDATE stock SET reserved = reserved + %(qty)s
-            WHERE (sku, node_id, bucket) = (
-                SELECT sku, node_id, bucket FROM stock
-                WHERE sku = %(sku)s AND node_id = %(node)s AND available >= %(qty)s
-                ORDER BY random()
-                LIMIT 1
-                FOR NO KEY UPDATE {wait})
-            RETURNING bucket
-            """,
-            {"sku": sku, "node": node_id, "qty": qty},
-        )
-        row = cur.fetchone()
-        if row:
-            return [(row["bucket"], qty)]
+    bucket = _attempt(cur, _SKIP_BUSY, {"sku": sku, "node": node_id, "qty": qty})
+    if bucket is not None:
+        return [(bucket, qty)]
+
+    # 2. All such buckets are busy: wait for ONE of them, not for all of them. Waiting on a
+    #    single row is what stops buyers queueing behind each other on a hot SKU.
+    for _ in range(3):
+        cur.execute(_PICK, {"sku": sku, "node": node_id, "qty": qty})
+        pick = cur.fetchone()
+        if pick is None:
+            break
+        bucket = _attempt(cur, _WAIT_FOR_ONE, {"sku": sku, "node": node_id, "qty": qty,
+                                               "bucket": pick["bucket"]})
+        if bucket is not None:
+            return [(bucket, qty)]
 
     # 3. No single bucket has enough: lock all buckets of this pair (in bucket order, so
     #    two buyers cannot deadlock) and take from several.
@@ -93,6 +89,52 @@ def hold(cur, sku: str, node_id: str, qty: int) -> list[tuple[int, int]]:
         if not left:
             break
     return taken
+
+
+_SKIP_BUSY = """
+    UPDATE stock SET reserved = reserved + %(qty)s
+    WHERE (sku, node_id, bucket) = (
+        SELECT sku, node_id, bucket FROM stock
+        WHERE sku = %(sku)s AND node_id = %(node)s AND available >= %(qty)s
+        ORDER BY random()
+        LIMIT 1
+        FOR NO KEY UPDATE SKIP LOCKED)
+    RETURNING bucket
+"""
+
+_PICK = """
+    SELECT bucket FROM stock
+    WHERE sku = %(sku)s AND node_id = %(node)s AND available >= %(qty)s
+    ORDER BY random()
+    LIMIT 1
+"""
+
+_WAIT_FOR_ONE = """
+    UPDATE stock SET reserved = reserved + %(qty)s
+    WHERE sku = %(sku)s AND node_id = %(node)s AND bucket = %(bucket)s AND available >= %(qty)s
+    RETURNING bucket
+"""
+
+
+class _NothingTaken(Exception):
+    pass
+
+
+def _attempt(cur, sql: str, params: dict) -> int | None:
+    """Run one UPDATE ... RETURNING bucket inside a savepoint.
+
+    Postgres keeps a row lock even when the locked row then fails the `available` check.
+    A stray lock like that can deadlock with other buyers, so when nothing was taken we
+    roll the savepoint back, which releases it."""
+    try:
+        with cur.connection.transaction():
+            cur.execute(sql, params)
+            row = cur.fetchone()
+            if row is None:
+                raise _NothingTaken
+            return row["bucket"]
+    except _NothingTaken:
+        return None
 
 
 def release(cur, items: list[dict]) -> None:
