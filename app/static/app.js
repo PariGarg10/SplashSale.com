@@ -52,11 +52,17 @@ const FINAL = ["CONFIRMED", "PAYMENT_DECLINED", "PAYMENT_FAILED", "REFUNDED"];
 const ERRORS = {
   OUT_OF_STOCK: "Sold out",
   RESERVATION_EXPIRED: "Your hold expired",
-  RESERVATION_UNAVAILABLE: "That hold can no longer be paid for",
+  RESERVATION_ALREADY_USED: "This hold was already paid for",
+  ALLOCATION_FAILED: "Paid, but stock could not be allocated: refunded",
   IDEMPOTENCY_KEY_REUSED: "Same key, different request: refused",
   IDEMPOTENCY_KEY_REQUIRED: "Missing Idempotency-Key",
   REQUEST_IN_PROGRESS: "Still processing: retry in a moment",
+  INVALID_REQUEST: "Check the request",
+  NOT_FOUND: "Not found",
+  BUSY: "Busy: retrying with the same key",
 };
+// Our words for codes we know; otherwise the backend's own message, never just "failed".
+const errorText = (json, status) => ERRORS[json.error] || json.message || json.error || `HTTP ${status}`;
 
 const state = {
   data: null,          // last /api/dashboard answer
@@ -226,14 +232,17 @@ const canon = (v) => JSON.stringify(v, (_, x) =>
 
 async function send(path, key, body) {
   let res;
-  for (let attempt = 1; attempt <= 3; attempt++) {   // a 502 right after a crash is safe to retry: same key
+  // 502 right after a crash, or 503 BUSY (lost every stock race): both are safe to retry
+  // with the same key, so we do, waiting as long as Retry-After asks.
+  for (let attempt = 1; attempt <= 5; attempt++) {
     res = await fetch(path, {
       method: "POST",
       headers: { "Content-Type": "application/json", "Idempotency-Key": key },
       body: JSON.stringify(body),
     });
     if (res.status !== 502 && res.status !== 503) break;
-    await new Promise((r) => setTimeout(r, 1000));
+    const wait = Number(res.headers.get("retry-after")) || 1;
+    await new Promise((r) => setTimeout(r, wait * 1000));
   }
   const json = await res.json().catch(() => ({ error: `HTTP_${res.status}` }));
   const by = res.headers.get("x-served-by");
@@ -250,7 +259,7 @@ async function send(path, key, body) {
 }
 
 function renderResult(path, status, json, by, replayOf) {
-  const what = json.status ? chip(json.status) : `<span class="chip bad">✕ ${esc(ERRORS[json.error] || json.error)}</span>`;
+  const what = json.status ? chip(json.status) : `<span class="chip bad">✕ ${esc(errorText(json, status))}</span>`;
   const rows = [["Endpoint", `<span class="mono">POST ${esc(path)}</span>`],
                 ["Key", `<span class="mono">${esc(state.last.key)}</span>`]];
   if (json.order_id) rows.push(["Order", `<a href="#orders" data-open="${esc(json.order_id)}" class="mono">${esc(json.order_id.slice(0, 8))}… view →</a>`]);
@@ -259,6 +268,7 @@ function renderResult(path, status, json, by, replayOf) {
   if (json.shipments?.length) rows.push(["Ships from", json.shipments.map((s) => `<b>${esc(s.node)}</b>`).join(", ")]);
   if (json.nodes) rows.push(["Held at", json.nodes.map((n) => `<b>${esc(n)}</b>`).join(", ")]);
   if (json.message) rows.push(["Message", esc(json.message)]);
+  if (json.fields?.length > 1) rows.push(["Fields", json.fields.map((f) => `<span class="mono">${esc(f.field)}</span>: ${esc(f.problem)}`).join("<br>")]);
   if (status === 202) rows.push(["Next", "The provider didn't answer in time. We'll ask it again; the order page updates by itself."]);
 
   const same = replayOf
@@ -275,7 +285,7 @@ function renderResult(path, status, json, by, replayOf) {
 function renderSent() {
   $("sent").innerHTML = state.sent.map((s) => `
     <li><span class="mono">${esc(s.key.slice(0, 8))}…</span>
-      <span><b>HTTP ${s.status}</b> ${s.json.status ? chip(s.json.status) : `<span class="sub">${esc(s.json.error || "")}</span>`}</span>
+      <span><b>HTTP ${s.status}</b> ${s.json.status ? chip(s.json.status) : `<span class="sub">${esc(errorText(s.json, s.status))}</span>`}</span>
       ${pill(s.by)}</li>`).join("") || `<li class="empty">Nothing sent yet.</li>`;
 }
 
@@ -399,7 +409,8 @@ document.addEventListener("click", (e) => {
 
 // The "why these nodes" block, shared by Orders and Allocation.
 function explainHtml(why) {
-  const g = why.greedy;
+  if (!why?.chosen) return `<p class="empty">${esc(errorText(why || {}, "?"))}</p>`;   // an error answer
+  const g = why.greedy;   // may be null: then there is no greedy plan to compare with
   const nodes = [
     ...why.chosen.map((c) => ({ node: c.node, distance_km: c.distance_km, chosen: true,
       text: `ships ${c.ships.map((s) => `${s.qty}× ${s.sku}`).join(", ")}` })),
@@ -412,7 +423,7 @@ function explainHtml(why) {
         <b>${plural(why.shipments, "shipment")} · ${km(why.distance_km)}</b>
         ${why.beats_greedy ? `<span class="chip good">✓ Beats greedy</span>` : ""}</div>
       <div class="cmp"><span>Greedy (nearest per item)</span>
-        <b>${g ? `${plural(g.shipments, "shipment")} · ${km(g.distance_km)}` : "–"}</b></div>
+        <b>${g ? `${plural(g.shipments, "shipment")} · ${km(g.distance_km)}` : "No greedy plan"}</b></div>
     </div>
     <ul class="nodes">${nodes.map((n) => `
       <li class="${n.chosen ? "chosen" : ""}"><span class="mono">${esc(n.node)}</span>
@@ -433,11 +444,11 @@ async function preview() {
   const res = await fetch("/allocation/preview", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
-  const json = await res.json();
+  const json = await res.json().catch(() => ({}));
   $("alloc-result").dataset.ready = "yes";
   $("alloc-result").innerHTML = res.ok
     ? explainHtml(json)
-    : `<p class="empty">${res.status === 409 ? "Not enough stock anywhere to cover this cart." : "Check the cart: quantities 1–20, map −10,000 to 10,000 km."}</p>`;
+    : `<p class="empty">${res.status === 409 ? "Not enough stock anywhere to cover this cart." : esc(errorText(json, res.status))}</p>`;
 }
 $("alloc-form").addEventListener("input", () => {
   clearTimeout(previewTimer);
