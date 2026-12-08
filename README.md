@@ -58,7 +58,7 @@ make report       # tests + scenarios + chaos run + benchmarks -> harness/out/re
 Or one at a time:
 
 ```bash
-make test         # 78 automated tests against a real Postgres (in Docker)
+make test         # 79 automated tests against a real Postgres (in Docker)
 make scenarios    # the 7 worked examples from the problem, live, PASS/FAIL each
 make crash-demo   # kill app1 right after payment; app2 finishes the order
 make chaos        # Definition of Done: 5,000 checkouts + kill -9 + replay + invariants

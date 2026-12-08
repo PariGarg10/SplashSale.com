@@ -1,4 +1,5 @@
 """Holds, expiry, and the no-oversell guarantee under real concurrency."""
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -157,3 +158,20 @@ def _status(call):
         return call().status
     except AppError as exc:
         return exc.status
+
+
+def test_restarting_replica_does_not_wait_for_running_checkouts(clean):
+    """Re-applying the schema used to run CREATE INDEX IF NOT EXISTS, which locks the table
+    against writes even when the index exists. Now an unchanged schema is skipped, so a
+    replica (or the seed job) starting mid-sale never waits for, or deadlocks with, orders."""
+    seed(NODES, [("A", 100)], [("A", "W1", 3, 0, 1)])
+    with db.pool().connection() as writer:
+        writer.autocommit = False
+        writer.execute("INSERT INTO idempotency_keys (scope, key, request_hash, state) "
+                       "VALUES ('checkout', 'k', 'h', 'IN_PROGRESS')")   # a checkout mid-transaction
+        started = time.monotonic()
+        with db.transaction() as cur:
+            cur.execute("SET LOCAL lock_timeout = '1s'")
+            assert db.ensure_schema(cur) is False                        # already applied: skipped
+        assert time.monotonic() - started < 1
+        writer.rollback()

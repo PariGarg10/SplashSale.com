@@ -374,7 +374,7 @@ the chaos run: **500/500 replays identical, orders 813 → 813**.
 
 ## 10. Tests (aimed at risk, not happy paths)
 
-78 tests (`tests/`), all against a **real Postgres**, because locks and constraints
+79 tests (`tests/`), all against a **real Postgres**, because locks and constraints
 don't exist in a fake.
 
 | file | what it tries to break |
@@ -536,6 +536,15 @@ its answer. Only a dead replica stops renewing, and then taking over is what we 
 Even if two did run, it would be safe: the handlers are keyed (UNIQUE key on orders and
 holds), and a test runs exactly that race. Test for the renewal:
 `test_a_slow_request_keeps_its_claim_so_a_retry_waits_instead_of_taking_over`.
+
+**Q: What happens when a replica restarts in the middle of a sale?**
+A: It used to re-run the whole `schema.sql` on start-up. Even `CREATE INDEX IF NOT
+EXISTS` locks the table against writes before it notices the index exists, so a restart
+under load made checkouts wait, and once it deadlocked with them (found on a Windows run:
+the seed job, re-run by `docker compose start`, was the victim). Now the schema's
+fingerprint is stored in a `schema_version` table and an unchanged schema is skipped:
+no DDL, no table locks. Test: `test_restarting_replica_does_not_wait_for_running_checkouts`
+(fails with the old behaviour). The chaos script also restarts only the killed replica.
 
 **Q: Your lease is 15 s. What if a step takes longer?**
 A: Another replica may start the same step. That's safe: the payment uses the same key,

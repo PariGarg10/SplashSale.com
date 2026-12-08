@@ -3,6 +3,7 @@
 Connections run in autocommit mode, so the only transactions are the explicit
 `transaction()` blocks below. That makes every transaction boundary visible in the code.
 """
+import hashlib
 import random
 import time
 from contextlib import contextmanager
@@ -79,9 +80,30 @@ def fetch_all(sql: str, params=None) -> list[dict]:
         return conn.execute(sql, params).fetchall()
 
 
+SCHEMA_SQL = Path(__file__).parent / "schema.sql"
+
+
 def apply_schema() -> None:
-    """Create tables if missing. An advisory lock stops two replicas racing on start-up."""
-    sql = (Path(__file__).parent / "schema.sql").read_text()
     with transaction() as cur:
-        cur.execute("SELECT pg_advisory_xact_lock(42)")
-        cur.execute(sql)
+        ensure_schema(cur)
+
+
+def ensure_schema(cur) -> bool:
+    """Create the tables, but only if this exact schema.sql was never applied.
+
+    Re-running it would be harmless but not free: even CREATE INDEX IF NOT EXISTS locks its
+    table against writes first, so a replica restarting under load could stall checkouts
+    or deadlock with them. So we store a fingerprint of the file and skip it next time.
+    The advisory lock stops two replicas (or the seed job) racing on start-up.
+    Returns True if the schema was applied now."""
+    sql = SCHEMA_SQL.read_text()
+    digest = hashlib.sha256(sql.encode()).hexdigest()[:16]
+    cur.execute("SELECT pg_advisory_xact_lock(42)")
+    cur.execute("CREATE TABLE IF NOT EXISTS schema_version "
+                "(digest TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())")
+    cur.execute("SELECT 1 FROM schema_version WHERE digest = %s", (digest,))
+    if cur.fetchone():
+        return False
+    cur.execute(sql)
+    cur.execute("INSERT INTO schema_version (digest) VALUES (%s)", (digest,))
+    return True

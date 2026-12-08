@@ -23,7 +23,9 @@ import random
 from pathlib import Path
 
 import httpx
-from common import PAYMENT_URL, SCHEMA, connect
+from common import PAYMENT_URL, connect
+
+from app.db import ensure_schema
 
 ITEMS = ["Linen shirt", "Denim jacket", "Silk scarf", "Wool coat", "Chelsea boots",
          "Pleated skirt", "Cargo trousers", "Knit cardigan", "Leather belt", "Canvas tote"]
@@ -181,9 +183,8 @@ def main():
         return
 
     with connect() as conn:
-        with conn.transaction():
-            conn.execute("SELECT pg_advisory_xact_lock(42)")
-            conn.execute(SCHEMA.read_text())
+        with conn.transaction(), conn.cursor() as cur:
+            ensure_schema(cur)      # skipped if the replicas already applied it
         has_data = conn.execute("SELECT EXISTS (SELECT 1 FROM nodes) AS x").fetchone()["x"]
         if has_data and args.if_empty:
             print("data already present; leaving it alone")

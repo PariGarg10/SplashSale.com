@@ -38,7 +38,8 @@ KILLED_AT=$(date +%H:%M:%S)
 docker compose kill -s SIGKILL "$VICTIM"
 sleep 12
 echo "== restart $VICTIM"
-docker compose start "$VICTIM"
+# plain "docker start": compose would also re-run the seed job and the other dependencies
+docker start "$(docker compose ps -aq "$VICTIM")" >/dev/null
 mkdir -p harness/out
 printf '{"name":"chaos","ok":true,"victim":"%s","killed_at":"%s","down_seconds":12,"checkouts":%s,"data":"%s"}\n' \
   "$VICTIM" "$KILLED_AT" "$CHECKOUTS" "$DATA_LABEL" > harness/out/chaos.json
