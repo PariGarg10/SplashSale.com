@@ -5,7 +5,16 @@ from itertools import combinations
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from app.allocation import MAX_SHIPMENTS, Node, best_plan, explain, greedy, merge_lines
+from app.allocation import (
+    EVAL_BUDGET,
+    MAX_CANDIDATES,
+    MAX_SHIPMENTS,
+    Node,
+    best_plan,
+    explain,
+    greedy,
+    merge_lines,
+)
 
 
 def test_one_far_node_beats_two_near_ones():
@@ -106,3 +115,42 @@ def test_matches_brute_force_and_never_loses_to_greedy(nodes, qa, qb, qc):
     by_id = {n.id: n for n in nodes}
     for node_id, sku, qty in plan.picks:
         assert qty <= by_id[node_id].can_give(sku)
+
+
+def _assert_valid(plan, need, nodes):
+    by_id = {n.id: n for n in nodes}
+    for sku, qty in need.items():                            # ships exactly what was asked
+        assert sum(q for _, s, q in plan.picks if s == sku) == qty
+    for node_id, sku, qty in plan.picks:                     # never more than a node has
+        assert 0 < qty <= by_id[node_id].can_give(sku)
+    assert plan.nodes == tuple(sorted({n for n, _, _ in plan.picks}))
+
+
+def test_far_node_found_among_many_more_than_24_candidates():
+    # 60 nearby stores each hold one of A, B, C; only warehouse W9, farther than all of
+    # them, holds all three. The search sees just 24 nodes but must still find W9.
+    stores = [Node(f"S{i:02}", 1 + i, {"ABC"[i % 3]: 1}) for i in range(60)]
+    nodes = stores + [Node("W9", 500, {"A": 1, "B": 1, "C": 1})]
+    need = {"A": 1, "B": 1, "C": 1}
+    assert len(nodes) > MAX_CANDIDATES
+
+    plan, base = best_plan(need, nodes), greedy(need, nodes)
+    _assert_valid(plan, need, nodes)
+    assert plan.nodes == ("W9",) and base.shipments == 3
+
+
+def test_more_than_24_candidates_still_valid_and_never_worse_than_greedy():
+    rng = random.Random(24)
+    for _ in range(200):
+        nodes = [Node(f"N{i:03}", rng.uniform(0, 1000),
+                      {sku: rng.randint(1, 3) for sku in "ABCD" if rng.random() < 0.4})
+                 for i in range(rng.randint(MAX_CANDIDATES + 1, 120))]
+        need = {sku: rng.randint(1, 4) for sku in rng.sample("ABCD", rng.randint(1, 4))}
+        base = greedy(need, nodes)
+        plan = best_plan(need, nodes)
+        if base is None:                                     # stock cannot cover the order
+            assert plan is None
+            continue
+        _assert_valid(plan, need, nodes)
+        assert plan.cost() <= base.cost()
+        assert plan.evaluated <= EVAL_BUDGET

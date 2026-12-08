@@ -1,4 +1,5 @@
 """Idempotency keys: replays, concurrent retries, key misuse, and take-over after a crash."""
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -73,3 +74,29 @@ def test_retry_takes_over_after_the_first_replica_died(shop):
 
     assert resp.status == 201
     assert order_count() == 1                   # the retry found the order, did not make one
+
+
+@pytest.mark.parametrize("crash_at", faults.POINTS)
+def test_two_replicas_retry_after_the_owner_died_one_order(make_shop, gateway, crash_at):
+    # The first owner dies at any point; app2 and app3 then retry the same key at the
+    # same moment. Both must get the same answer, and only one order and charge may exist.
+    seed(NODES, [("A", 999)], [("A", "W1", 50, 0, 1)])
+    faults.arm(crash_at)
+    with pytest.raises(SimulatedCrash):
+        call(make_shop(gateway, "app1"), "k-race", owner="app1/dead")
+    expire_all_leases()                          # the dead owner's claim and lease run out
+
+    replicas = [make_shop(gateway, "app2"), make_shop(gateway, "app3")]
+    start = threading.Barrier(2)
+
+    def retry(i):
+        start.wait()                             # release both retries together
+        return call(replicas[i], "k-race", owner=f"app{i + 2}/retry")
+
+    with ThreadPoolExecutor(2) as pool:
+        first, second = pool.map(retry, range(2))
+
+    assert first == second and first.status == 201
+    assert order_count() == 1
+    assert len(gateway.captured()) == 1          # the card was charged once
+    assert_invariants()
