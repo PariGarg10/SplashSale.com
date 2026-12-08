@@ -200,6 +200,13 @@ docs/       DESIGN.md, DEFENCE.md, DECISIONS.md
 * API replicas run one uvicorn worker each, so throughput is bound by Python. Scale by
   adding replicas.
 
+## How this was built
+
+All the work happened on one day (8 December 2026), in the order the commits show. No commit
+is backdated or squashed. After a review of the first version, each fix went in as its
+own commit with its tests (error shape, key cleanup, busy retries, refund answer, demo
+mode off by default, claim renewal).
+
 ## With another week
 
 1. Postgres HA (Patroni or a managed service) and a connection pooler (PgBouncer).
