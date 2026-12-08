@@ -17,5 +17,6 @@ COPY requirements-dev.txt .
 RUN pip install --no-cache-dir -r requirements-dev.txt
 COPY tests ./tests
 COPY pytest.ini .
+RUN chown -R holdfast /srv
 USER holdfast
 CMD ["pytest"]

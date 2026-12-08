@@ -1,0 +1,421 @@
+# Defence notes: every choice, and why
+
+Read this before the panel interview. Each section says **what** I did, **why**, and
+**what I'd say if pushed**. Plain words, no buzzwords.
+
+---
+
+## 1. The project in 30 seconds
+
+A shop runs a flash sale. Thousands of people try to buy the same few items at once.
+Holdfast:
+
+1. **holds** a shopper's items for 5 minutes (a "reservation"),
+2. **charges** their card,
+3. **picks** which warehouse or store ships it, using as few parcels as possible,
+4. never sells the same unit twice, even with 2 servers and one of them crashing.
+
+If someone asks *"what's the hardest part?"*, answer: **not overselling when two servers
+write at the same time, and finishing an order correctly when a server dies halfway.**
+
+---
+
+## 2. Technology choices
+
+| choice | why | if pushed |
+|---|---|---|
+| **Python + FastAPI** | Short, readable code. FastAPI validates request bodies for me (pydantic) and gives free API docs at `/docs`. | "Python is slower than Go, but here the bottleneck is the database lock, not CPU. More replicas fix the CPU part." |
+| **Postgres** | I need *transactions*, *row locks* and *CHECK constraints*. Those three solve oversell for me. | "Redis is faster but has no multi-row transactions or constraints, so I'd have to rebuild them by hand. Stock correctness matters more than speed." |
+| **psycopg 3 + connection pool** | Plain SQL. I can see exactly which rows each query locks. | "An ORM hides the locking. For this problem the locking *is* the design, so I wanted it visible." |
+| **No Kafka / RabbitMQ** | Postgres can do queue-like work with `FOR UPDATE SKIP LOCKED`. Fewer moving parts means fewer ways to fail live. | "I'd add a broker for an outbox or events later. Nothing here needs one." |
+| **nginx load balancer** | Spreads requests over app1 and app2. If one is dead, nginx tries the other. | "nginx never re-sends a POST that already reached a server. The *client* retries with the same idempotency key, which is safe." |
+| **Mock payment service** | The problem says to mock it: 15% decline, 5% timeout. | "Outcomes come from a hash of the key, so runs are repeatable." |
+| **Docker Compose** | `docker compose up` starts everything, as the brief requires. | |
+| **Plain HTML/CSS/JS dashboard** | No build step, nothing to install, served by the app itself. | "A React app would be more code for the same result." |
+
+---
+
+## 3. How stock is stored (the `stock` table)
+
+One row per **(sku, node, bucket)**:
+
+* `on_hand`: units at the node when the sale started
+* `safety`: units kept for in-store shoppers. Online orders can't take them.
+* `reserved`: units held by carts or by checkouts in progress
+* `sold`: units given to confirmed orders
+* `available`: **computed by Postgres** = `max(on_hand − safety, 0) − reserved − sold`
+
+So `sold + reserved + available + safety = on_hand` is true **by definition**. The real
+test (done by the checker) is that `reserved` matches the open holds and `sold` matches
+the shipments, which are stored separately.
+
+**The CHECK constraint `no_oversell`:** `reserved + sold <= max(on_hand − safety, 0)`.
+Even if my Python code had a bug and tried to oversell, **Postgres refuses the write**
+and the whole transaction rolls back. It's my last line of defence. There's a test that
+tries it on purpose (`test_check_constraint_is_the_last_line_of_defence`).
+
+---
+
+## 4. Zero oversell without a global lock (hard core #1)
+
+**What a global lock would be:** "lock the whole inventory table, then check, then
+write." Safe, but only one buyer at a time in the whole shop.
+
+**What I do instead:** each buyer locks **only the rows they need**. Buying a shirt in
+Delhi doesn't block buying shoes in Mumbai.
+
+The key SQL (in `inventory.py`):
+
+```sql
+UPDATE stock SET reserved = reserved + :qty
+WHERE sku = :sku AND node_id = :node AND bucket = :b AND available >= :qty
+```
+
+This is **check-and-write in one statement**. Postgres locks the row, re-checks
+`available >= qty` against the *latest* data, and only then writes. Two buyers racing
+for the last unit: the first gets the lock and takes it, the second waits, re-checks,
+sees `available = 0`, and updates nothing → we answer **409 OUT_OF_STOCK**.
+
+**Plan first, then hold.** Planning reads stock **without locks** (fast). Then `hold()`
+tries to take the units. If someone took them in between, `hold()` raises `Shortage`,
+the transaction is rolled back, and we plan again with fresh numbers (up to 4 times,
+then 409). This is called *optimistic planning, pessimistic holding*.
+
+**No deadlocks:** a deadlock is when A waits for B and B waits for A. I prevent it by
+always touching rows **in the same order**: sorted by `(sku, node, bucket)`. If everyone
+queues in the same order, nobody can wait in a circle.
+
+**Isolation level:** Postgres's default, READ COMMITTED. I don't need SERIALIZABLE,
+because every decision that matters is made inside a single guarded `UPDATE` that
+re-checks the latest row.
+
+---
+
+## 5. Hot SKUs: buckets (Level 3)
+
+**Problem:** in a flash sale everyone wants SKU-01. Even with row locks, all those buyers
+queue on **one row**, and each waits for the previous one to commit.
+
+**Fix:** split a hot SKU's stock at a node into **8 bucket rows**. For example, 96 units
+become 8 rows of 12. A buyer:
+
+1. tries a random bucket with enough stock **that nobody is writing right now**
+   (`FOR NO KEY UPDATE SKIP LOCKED`: skip busy rows, don't wait),
+2. if all are busy, **waits for just one** bucket (picked at random),
+3. only if no single bucket has enough (a big order), locks all buckets in order and
+   takes from several.
+
+**Measured** (`harness/hot_sku_bench.py`, 64 buyers on one SKU):
+
+| setting | 1 bucket | 8 buckets | gain |
+|---|---|---|---|
+| cloud-like disk (3 ms commit) | 242 holds/s | 1,031 holds/s | **4.3×** |
+| local SSD | 656 | 1,612 | **2.5×** |
+
+**Why the gain depends on disk speed:** a row lock is held until COMMIT finishes. Slow
+commits mean a longer hold, so more queueing and more benefit from spreading out.
+
+**Story worth telling (two real bugs the benchmark found):**
+
+1. *First version:* if all buckets were busy, a buyer jumped straight to step 3 and locked
+   **all** buckets. Then everyone else saw "all busy" too and did the same: a **lock
+   convoy**. Gain was only 1.1×. Adding step 2 (wait on one bucket) fixed it.
+2. *Second version:* a deadlock. In Postgres, when a `SELECT … FOR UPDATE` locks a row and
+   that row then **fails** the `available >= qty` re-check, the lock is **kept anyway**.
+   The query then moved on to the next row and waited, still holding the first one.
+   That's a hidden circle. The fix has two parts. (a) The waiting step picks a bucket with
+   a plain read and then updates *that one row* by primary key, so a single statement
+   never holds one row while waiting on another. (b) Each attempt runs inside a
+   **savepoint**; if it took nothing, rolling back the savepoint releases any stray lock.
+   Postgres deadlock count went from 167 to **0**, and the hot test went from 38 s to
+   0.5 s.
+
+Panels like hearing that you measured, found your own bug, and fixed it.
+
+**Why `FOR NO KEY UPDATE` and not `FOR UPDATE`?** `reservation_items` has a foreign key
+to `stock`. Inserting a child row takes a light "key share" lock on the parent row.
+`FOR UPDATE` conflicts with that lock; `FOR NO KEY UPDATE` doesn't. We never change the
+key columns, so the lighter lock is correct and avoids pointless waiting.
+
+---
+
+## 6. Holds and expiry
+
+* A hold is a `reservations` row plus `reservation_items` (exactly which units, at which
+  node and bucket).
+* Status flow: `HELD → CHECKOUT → COMMITTED`, or `→ RELEASED` / `→ EXPIRED`.
+* **Expiry without any API call:** each replica runs a **reaper** thread every second:
+  ```sql
+  UPDATE reservations SET status='EXPIRED' WHERE id IN (
+     SELECT id FROM reservations WHERE status='HELD' AND expires_at <= now()
+     LIMIT 200 FOR UPDATE SKIP LOCKED) RETURNING id
+  ```
+  then gives those units back. `SKIP LOCKED` means two replicas never grab the same
+  holds. There is a partial index on `expires_at WHERE status='HELD'`, so this query
+  stays fast.
+* **Expiry vs checkout race:** checkout does `UPDATE … SET status='CHECKOUT' WHERE
+  status='HELD' AND expires_at > now()`. Both sides lock the same reservation row, so
+  exactly one wins. Test: `test_expiry_racing_checkout_never_double_counts`.
+* **Every status change is guarded** (`WHERE status = 'expected'`). Releasing twice is
+  impossible: the second attempt changes 0 rows and we skip giving the stock back.
+* **Why the database clock (`now()`)?** If app1's clock were 2 minutes fast, it would
+  expire holds early. Using one clock (Postgres) removes that whole class of bugs.
+
+---
+
+## 7. Allocation: fewest shipments (hard core #3)
+
+**Rule:** fewest parcels first, then shortest total distance, then node id (so the
+answer is the same every time).
+
+**Why greedy fails:** greedy says "for each item, use the nearest node that has it." In
+the worked example, W1 (10 km) has A and B, S7 (5 km) has C, and W2 (40 km) has all
+three. Greedy picks W1 + S7 = **2 parcels**. The best answer is W2 = **1 parcel**.
+
+**My approach (`allocation.py`):** a small set-cover search.
+
+1. Keep the **24 most useful** nodes (most units of this order, then nearest), plus the
+   nodes greedy would use.
+2. Try every set of **1 node**. Does any cover the whole order? Pick the shortest.
+3. If not, try every set of **2**, then **3**, then **4**. Stop at the first size that works.
+4. Compare with greedy and keep the better plan, so it's **never worse than greedy**.
+
+**Cost / bound:** worst case C(24,4) = 10,626 sets, plus a hard cap of **20,000 checks**.
+If the cap is hit, we keep the best plan found so far (flagged as `budget_hit`).
+Measured: **p95 under 0.5 ms** per order.
+
+**Results** (`harness/alloc_bench.py`):
+
+| test set | greedy split rate | ours |
+|---|---|---|
+| 1,000 realistic carts | 96.1% | **58.8%** |
+| 500 "trap" carts | 99.2% | **0.0%** |
+
+Trade-off to admit: on trap carts our *distance* is higher (one far warehouse instead of
+two nearby stores). That's because the brief ranks **fewer shipments first**.
+
+**Correctness proof in tests:** a property test (Hypothesis) generates 300 random small
+networks and compares my answer against **brute force over every possible node set**.
+They must match exactly.
+
+**When do we allocate?** When stock is *held*, not after payment. So the "allocate" step
+after payment only turns `reserved` into `sold` at nodes we already hold, and it
+**cannot run out of stock**. That removes the worst case: "we charged the card but have
+nothing to ship."
+
+**Explanation API (Level 3):** `GET /orders/{id}/explain` returns the chosen nodes, the
+rejected nodes with a reason in plain English ("safety stock: 2 of its 3 are kept for in-store shoppers…",
+"missing EX-C: using it would add a second shipment", "could ship everything, but is
+30 km farther"), and the greedy plan for comparison. It's saved with the hold, so it
+explains the decision **as it was made**, even if stock changes later.
+
+**Safety stock:** the planner only sees `available`, which already excludes safety, so
+it can't plan on safety stock. The CHECK constraint guarantees it even if the planner
+were wrong.
+
+---
+
+## 8. Checkout saga (hard core #2 and #4)
+
+A **saga** is a multi-step process where each step can fail, and failure means undoing
+what was done before.
+
+```
+PENDING ──charged──▶ PAID ──allocate──▶ CONFIRMED          → 201
+   ├──declined──▶ PAYMENT_DECLINED (give stock back)       → 402
+   └──timeout───▶ PAYMENT_UNKNOWN (keep stock!)            → 202
+PAID ──allocation broke──▶ REFUND_PENDING ──▶ REFUNDED     (refund, then give stock back)
+```
+
+### "Undo exactly what was done"
+
+| failed at | what was done before | undo |
+|---|---|---|
+| reserve | nothing committed | transaction rollback |
+| payment declined | stock held | release stock |
+| payment unknown | stock held, card maybe charged | wait for the truth (below) |
+| allocation | stock held, card charged | refund the card, then release stock |
+
+### Payment "unknown" (the trickiest bit)
+
+A timeout means the provider **may or may not** have charged the card. So we:
+
+1. mark the order `PAYMENT_UNKNOWN` and answer the client **202** ("still working"),
+2. **keep the stock held** (releasing it could sell it to someone else, and then this
+   customer, who *was* charged, gets nothing),
+3. a background loop **asks the provider** (`GET /charges/{key}`):
+   * charged → continue to allocation → CONFIRMED
+   * declined → release → PAYMENT_DECLINED
+   * not found → **void the key first** (`POST /charges/{key}/void`), then release →
+     PAYMENT_FAILED
+   * provider unreachable → try again later (backoff 1, 2, 4 … 30 s), **never guess**
+
+**Why void before giving up?** "Not found" might only mean "still in flight". Voiding
+tells the provider to refuse that key from now on, so a late charge can't land after
+we've given the stock away. The mock implements this; a real provider's "cancel payment
+intent" does the same job.
+
+### Idempotent payment calls
+
+Every order has one provider key: `order-<uuid>`. Sending the same charge twice returns
+the first result. So re-running a step after a crash **never charges twice**.
+
+### Crash recovery: what is saved, who resumes
+
+* **What is saved:** the order row (its `status` says which step comes next), the
+  reservation and its items, and an audit trail in `order_events`.
+* **Leases:** while a server works on an order it writes `lease_owner = "app1/ab12cd"`
+  and `lease_until = now() + 15 s`. Every status change is a **compare-and-set**:
+  `UPDATE orders SET status = new WHERE id = ? AND status = old AND lease_owner = me`.
+  If someone else took over, my update changes 0 rows and I stop (`LostLease`).
+* **Who resumes:** every replica runs a **recovery loop** every 2 s. It picks orders that
+  are still in progress whose lease has run out (`FOR UPDATE SKIP LOCKED`), takes the
+  lease, and runs the step for the saved status. **It's the same code the request
+  uses**; there is no separate recovery code path that could have its own bugs.
+* **Why does every replica run it?** If only app1 ran recovery and app1 died, nobody
+  would recover anything.
+* **Proof:** `test_recovery.py` kills the saga at every step (`before_charge`,
+  `after_charge`, `before_allocate`) for every payment outcome and checks the other
+  replica finishes it correctly with the card charged at most once. `crash_demo.sh` does
+  the same live with a real SIGKILL. The saga history shows `PAID by app1` →
+  `CONFIRMED by app2`.
+
+**How crashes are injected:** `faults.py`. Setting `CRASH_AT=before_allocate` makes the
+process `SIGKILL` itself at that line, exactly like `kill -9` from outside. Tests raise a
+`SimulatedCrash` instead (a `BaseException`, so normal `except Exception` cleanup doesn't
+run, just like a real kill).
+
+**Docker detail:** `init: true` in compose. Without it, uvicorn is PID 1 inside the
+container, and Linux **ignores SIGKILL sent to PID 1 from inside its own container**. I
+hit this: the crash switch did nothing until I added `init: true`.
+
+---
+
+## 9. Idempotency keys
+
+Every write needs an `Idempotency-Key` header.
+
+| situation | what happens |
+|---|---|
+| first request with a key | insert the key as `IN_PROGRESS`, run, save the response as `DONE` |
+| same key again, first one finished | return the **saved** response (same status code, same body) |
+| same key again **while the first is still running** | wait (poll every 50 ms, up to 20 s), then return the first one's response |
+| same key, first server **died** | its claim expires after 15 s; we take over. The handler finds the order the first attempt created (orders have a UNIQUE `idempotency_key`) instead of making a new one |
+| same key, **different body** | 422 IDEMPOTENCY_KEY_REUSED (we store a SHA-256 of the body) |
+| business errors (409 out of stock) | saved too, so a replay gets the same 409 |
+
+**Why two layers (key table + unique keys on orders/reservations)?** The key table gives
+"replay the same response". The unique column is what makes "never create a second
+order" true even after a crash, because the database enforces it.
+
+**Proof:** `test_retry_while_first_call_is_running…` (10 copies at once → 1 order) and
+the chaos run: **500/500 replays identical, orders 813 → 813**.
+
+---
+
+## 10. Tests (aimed at risk, not happy paths)
+
+44 tests (`tests/`), all against a **real Postgres**, because locks and constraints
+don't exist in a fake.
+
+| file | what it tries to break |
+|---|---|
+| `test_allocation.py` | worked examples, safety stock, splitting, determinism, budget, **property test vs brute force** |
+| `test_reservations.py` | last-unit race on 2 replicas, 200 buyers for 48 units, hot buckets, multi-bucket orders, CHECK constraint, expiry racing checkout |
+| `test_checkout.py` | every payment outcome, unknown → charged / not charged / unreachable, refund path, expired & reused reservations |
+| `test_idempotency.py` | replay, concurrent duplicates, body mismatch, missing key, takeover after crash |
+| `test_recovery.py` | crash at 3 points × 3 payment outcomes; audit log shows who finished |
+| `test_chaos.py` | 5 seeds × 160 random buyers on 2 replicas with random crashes, then: stock balances, nothing left reserved, **money adds up exactly** |
+
+The `FakeGateway` in tests behaves like a real provider (idempotent by key, can be
+"unreachable").
+
+---
+
+## 11. The harness (`harness/`, separate from app code)
+
+| script | job |
+|---|---|
+| `generate.py` | 5 warehouses, 200 stores, 50 SKUs, ~1,200 sellable units; same seed, same data |
+| `load.py` | 5,000 checkouts at 150 concurrency; retries with the **same key** on dropped connections |
+| `chaos.sh` | reset, load, `kill -9 app1` at 8 s, restart, replay, wait, check |
+| `replay.py` | resend 500 random keys; responses must be identical, order count must not grow |
+| `check.py` | invariants **written separately from the app** (a checker that reuses the app's queries would share its bugs) + money vs the provider's ledger |
+| `scenarios.py` | the 7 worked examples, live |
+| `crash_demo.sh` | the crash worked example, live |
+| `alloc_bench.py`, `hot_sku_bench.py` | the numbers in sections 5 and 7 |
+
+---
+
+## 12. Dashboard
+
+`http://localhost:8080`: replica health (heartbeats), a live invariant badge, stock bars
+per SKU (sold / reserved / available), orders by status, an order form (with a
+"resend same key" button to show idempotency), the "why these nodes" panel, and the saga
+timeline showing **which replica did each step**.
+
+Colours: three colours from a palette checked for colour-blind safety. Every status has
+an icon and a label, not colour alone.
+
+---
+
+## 13. Likely panel questions
+
+**Q: Why not just `SELECT … FOR UPDATE` on the whole SKU?**
+A: That's close to a global lock for a hot SKU. Row-level guarded updates plus buckets
+let many buyers proceed at once.
+
+**Q: What if Postgres goes down?**
+A: Everything stops. No oversell, but no sales either. It's the single point of failure;
+the fix is a managed HA Postgres. I listed it under "left out".
+
+**Q: Can a hold leak forever?**
+A: A `HELD` hold always expires (reaper). A `CHECKOUT` hold belongs to an order, and
+every in-progress order has a lease that runs out, so recovery always picks it up. The
+chaos run ends with `reserved = 0`.
+
+**Q: What if the provider never answers about an unknown payment?**
+A: The stock stays held and we keep asking, with backoff up to 30 s. That's deliberate:
+releasing on a guess could leave a paying customer with nothing. With more time I'd add
+an alert after N minutes and a manual-review queue.
+
+**Q: Your lease is 15 s. What if a step takes longer?**
+A: Another replica may start the same step. That's safe: the payment uses the same key,
+and DB steps are compare-and-set, so only one writer's status change wins. The slower
+one gets `LostLease` and stops.
+
+**Q: Why not allocate after payment, as the brief lists?**
+A: The order of steps is kept: reserve → pay → allocate → confirm. But I **choose** the
+nodes when holding, so the units are already set aside. After payment, "allocate" just
+confirms them. If I chose nodes after payment, the stock might be gone and I'd have to
+refund. Holding at specific nodes is what makes "zero oversell" and "no refund needed"
+both true.
+
+**Q: Isn't the allocation search exponential?**
+A: Yes in general (set cover is NP-hard), which is why it's **bounded**: 24 candidates,
+at most 4 nodes, at most 20,000 checks. Real orders have 1–4 lines, so it finishes in
+under a millisecond. Beyond the bound we fall back to the best plan found (never worse
+than greedy).
+
+**Q: Why do you trust your own checker?**
+A: It's written separately from the app, compares two independent records (stock
+counters vs holds/shipments), and also checks money against the **payment provider's**
+ledger, which my app doesn't control.
+
+**Q: What did you deliberately leave out?**
+A: Re-planning at payment time, partial fulfilment, a real provider, Postgres HA, an
+outbox for events, multi-currency. See DESIGN.md §7.
+
+**Q: What would break first at 10× load?**
+A: The single Postgres primary (connections and WAL writes). Next steps: PgBouncer, more
+buckets for hot SKUs, and moving the dashboard queries to a read replica.
+
+---
+
+## 14. Numbers to remember
+
+* 1,219 units sellable across 50 SKUs; 205 nodes; 8 buckets on 5 hot SKUs
+* 5,000 checkouts, kill -9 mid-run: **0 lost**, 500/500 replays identical
+* allocation split rate **96% → 59%** (realistic), **99% → 0%** (traps), p95 < 0.5 ms
+* hot SKU: **4.3×** throughput with 8 buckets (cloud-like disk)
+* lease 15 s · hold 5 min · reaper every 1 s · recovery every 2 s · payment timeout 1.5 s

@@ -1,0 +1,41 @@
+# Shortcuts. Everything also works with plain docker compose commands (see README).
+TOOL = docker compose run --rm -T harness
+
+.PHONY: up down test scenarios crash-demo chaos load replay check bench-alloc bench-hot logs
+
+up:            ## start the whole stack (dashboard on http://localhost:8080)
+	docker compose up -d --build
+
+down:          ## stop everything and delete the data
+	docker compose down -v
+
+test:          ## run the automated tests in Docker against a throwaway Postgres
+	docker compose --profile tools run --rm tests
+	docker compose --profile tools rm -sf testdb
+
+scenarios:     ## replay the worked examples from the problem statement against the live stack
+	$(TOOL) python scenarios.py
+
+crash-demo:    ## kill app1 mid-saga and watch app2 finish the order
+	harness/crash_demo.sh
+
+chaos:         ## Definition-of-Done run: 5,000 checkouts + kill -9 + replay + invariants
+	harness/chaos.sh 5000 app1
+
+load:
+	$(TOOL) python load.py --checkouts 5000 --concurrency 150
+
+replay:
+	$(TOOL) python replay.py --sample 500
+
+check:
+	$(TOOL) python check.py
+
+bench-alloc:   ## our allocation vs greedy on 1,500 test orders
+	$(TOOL) python alloc_bench.py --orders 1000
+
+bench-hot:     ## hot-SKU throughput, 1 bucket vs 8 buckets
+	$(TOOL) python hot_sku_bench.py --procs 8 --threads 8 --seconds 10
+
+logs:
+	docker compose logs -f app1 app2

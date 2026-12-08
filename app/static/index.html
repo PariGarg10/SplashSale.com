@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Holdfast · reservation &amp; allocation engine</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="mark" aria-hidden="true"></span>
+      <div>
+        <h1>Holdfast</h1>
+        <p>Omnichannel reservation &amp; allocation engine</p>
+      </div>
+    </div>
+    <div class="status-strip">
+      <div id="replicas" class="replicas" aria-label="Replica health"></div>
+      <div id="invariant-badge" class="badge">checking…</div>
+      <span id="served-by" class="muted small"></span>
+    </div>
+  </header>
+
+  <main>
+    <section class="kpis" aria-label="Totals">
+      <article class="kpi"><span class="kpi-label">Available online</span><strong id="kpi-available">–</strong><span class="kpi-sub" id="kpi-available-sub"></span></article>
+      <article class="kpi"><span class="kpi-label">Reserved</span><strong id="kpi-reserved">–</strong><span class="kpi-sub" id="kpi-reserved-sub"></span></article>
+      <article class="kpi"><span class="kpi-label">Sold</span><strong id="kpi-sold">–</strong><span class="kpi-sub" id="kpi-sold-sub"></span></article>
+      <article class="kpi"><span class="kpi-label">Orders confirmed</span><strong id="kpi-orders">–</strong><span class="kpi-sub" id="kpi-orders-sub"></span></article>
+    </section>
+
+    <section class="grid">
+      <article class="panel">
+        <header class="panel-head">
+          <h2>Stock by SKU</h2>
+          <div class="legend" aria-label="Legend">
+            <span><i class="swatch s-sold"></i>Sold</span>
+            <span><i class="swatch s-reserved"></i>Reserved</span>
+            <span><i class="swatch s-available"></i>Available</span>
+          </div>
+        </header>
+        <input id="sku-filter" class="input" type="search" placeholder="Filter SKUs…" aria-label="Filter SKUs">
+        <div class="table-wrap">
+          <table class="stock">
+            <thead><tr><th>SKU</th><th class="bar-col">Units</th><th class="num">Avail</th><th class="num">Res</th><th class="num">Sold</th></tr></thead>
+            <tbody id="stock-rows"></tbody>
+          </table>
+        </div>
+      </article>
+
+      <article class="panel">
+        <header class="panel-head"><h2>Orders</h2><span class="muted small">click an order to inspect it</span></header>
+        <div id="status-bars" class="status-bars"></div>
+        <div class="table-wrap short">
+          <table class="orders">
+            <thead><tr><th>Order</th><th>Status</th><th class="num">Amount</th><th class="num">Ships</th><th>Last touched by</th></tr></thead>
+            <tbody id="order-rows"></tbody>
+          </table>
+        </div>
+      </article>
+
+      <article class="panel">
+        <header class="panel-head"><h2>Place an order</h2><span class="muted small">one-step checkout</span></header>
+        <form id="order-form" class="form">
+          <div id="lines"></div>
+          <button type="button" id="add-line" class="link">+ add line</button>
+          <div class="row">
+            <label>Ship to x (km)<input class="input" name="x" type="number" value="300" min="0" max="1000"></label>
+            <label>Ship to y (km)<input class="input" name="y" type="number" value="300" min="0" max="1000"></label>
+            <label id="outcome-field">Payment
+              <select class="input" name="outcome">
+                <option value="">Random (mock rates)</option>
+                <option value="charge">Approve</option>
+                <option value="decline">Decline</option>
+                <option value="timeout">Time out</option>
+              </select>
+            </label>
+          </div>
+          <div class="row buttons">
+            <button type="submit" class="primary">Reserve &amp; check out</button>
+            <button type="button" id="resend" class="secondary" disabled>Resend same key</button>
+          </div>
+        </form>
+        <div id="result" class="result" aria-live="polite"></div>
+        <h3 class="sub">Your requests</h3>
+        <ul id="sent" class="sent"><li class="muted">Nothing sent yet. Try "Resend same key":
+          you get the same order back, not a new one.</li></ul>
+      </article>
+
+      <article class="panel">
+        <header class="panel-head"><h2>Why these nodes?</h2><span id="explain-order" class="muted small mono">no order selected</span></header>
+        <div id="explain" class="explain"><p class="muted">Place an order or pick one from the list.</p></div>
+        <h3 class="sub">Saga timeline</h3>
+        <ol id="timeline" class="timeline"></ol>
+      </article>
+    </section>
+
+    <section class="panel checks-panel">
+      <header class="panel-head"><h2>Invariants</h2><span class="muted small">re-checked every 2 seconds against the live database</span></header>
+      <ul id="checks" class="checks"></ul>
+    </section>
+  </main>
+
+  <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

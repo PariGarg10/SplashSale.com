@@ -6,6 +6,7 @@ x-app: &app
   build: { context: ., target: base }
   image: holdfast-app
   restart: "no"            # a killed replica stays down until you start it (chaos demos)
+  init: true               # tini as PID 1: signals behave as on a normal host (kill -9 works)
   depends_on:
     db: { condition: service_healthy }
     payments: { condition: service_healthy }
@@ -65,10 +66,12 @@ services:
   app1:
     <<: *app
     environment: { <<: *app-env, REPLICA_ID: app1, CRASH_AT: "${APP1_CRASH_AT:-}", CRASH_RATE: "${APP1_CRASH_RATE:-1}" }
+    ports: ["8001:8000"]      # direct access, for the two-replica race demo
 
   app2:
     <<: *app
     environment: { <<: *app-env, REPLICA_ID: app2 }
+    ports: ["8002:8000"]
 
   lb:
     image: nginx:1.27-alpine
@@ -85,11 +88,14 @@ services:
     profiles: ["tools"]
     environment:
       API_URL: http://lb
+      APP1_URL: http://app1:8000
+      APP2_URL: http://app2:8000
       DATABASE_URL: postgresql://holdfast:holdfast@db:5432/holdfast
       PAYMENT_URL: http://payments:9000
-    volumes: ["./harness/out:/harness/out"]
+    volumes: ["./harness/out:/srv/harness/out"]
 
   tests:
+    image: holdfast-tests
     build: { context: ., target: test }
     profiles: ["tools"]
     depends_on:

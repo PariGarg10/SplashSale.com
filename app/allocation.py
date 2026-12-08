@@ -202,7 +202,7 @@ def _why_not(node: Node, need: dict[str, int], plan: Plan) -> str:
     for sku, qty in need.items():
         free, kept = node.can_give(sku), node.held_back.get(sku, 0)
         if free < qty <= free + kept:
-            return (f"safety stock: has {free + kept} x {sku} but {kept} are kept for "
+            return (f"safety stock: {kept} of its {free + kept} x {sku} are kept for "
                     f"in-store shoppers, so only {free} can ship online")
 
     if all(node.can_give(sku) >= qty for sku, qty in need.items()):

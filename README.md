@@ -1,0 +1,111 @@
+# Holdfast
+
+Holdfast is the reservation, checkout and allocation engine for problem **P1, omnichannel
+inventory reservation and allocation**. It holds a cart's units for 5 minutes, charges
+the card, and picks the fulfilment nodes that need the fewest shipments. It does this
+across two replicas without overselling, even when one replica is killed with `kill -9`
+in the middle of a checkout.
+
+![Dashboard](docs/dashboard.png)
+
+* Design document: [`docs/DESIGN.md`](docs/DESIGN.md)
+* Every decision explained in plain words: [`docs/DEFENCE.md`](docs/DEFENCE.md)
+
+## Run it
+
+You need Docker with Compose v2.
+
+```bash
+docker compose up -d --build
+```
+
+This starts Postgres, the mock payment provider, two API replicas (`app1`, `app2`) and an
+nginx load balancer. A one-off seed job loads the demo data first.
+
+| URL | what |
+|---|---|
+| http://localhost:8080 | dashboard (through the load balancer) |
+| http://localhost:8080/docs | interactive API docs |
+| http://localhost:8001 / :8002 | app1 / app2 directly |
+| http://localhost:9000/charges | the mock provider's ledger |
+| http://localhost:8080/metrics | Prometheus metrics |
+
+**Tip:** `RESERVATION_TTL_S=60 docker compose up -d` shortens holds to 1 minute, so the
+chaos run doesn't have to wait 5 minutes for abandoned carts to expire.
+
+## Prove it works
+
+```bash
+make test         # 44 automated tests against a real Postgres (in Docker)
+make scenarios    # the 7 worked examples from the problem, live, PASS/FAIL each
+make crash-demo   # kill app1 right after payment; app2 finishes the order
+make chaos        # Definition of Done: 5,000 checkouts + kill -9 + replay + invariants
+make bench-alloc  # our allocation vs greedy on 1,500 orders
+make bench-hot    # hot-SKU throughput: 1 bucket vs 8 buckets
+```
+
+Without `make`, each target is a plain command, for example
+`docker compose run --rm harness python scenarios.py` or `harness/chaos.sh 5000 app1`.
+
+### Results on my machine
+
+| check | result |
+|---|---|
+| automated tests | 43 passed, 1 skipped (a declined order never reaches allocation) |
+| worked examples | 7/7 PASS; crash demo: `PAID` by app1 → `CONFIRMED` by app2 |
+| 5,000 checkouts, app1 killed at 8 s | 0 gave up; 5 requests retried in transit |
+| replay 500 keys | 500/500 identical, orders 813 → 813 |
+| invariants after holds expire | 8/8 PASS, reserved = 0, revenue 8,293,873 = captured 8,293,873 |
+| allocation split rate (greedy → ours) | 96.1% → 58.8% realistic; 99.2% → 0.0% trap carts |
+| hot SKU, 64 buyers, 8 buckets | 4.3× throughput (cloud-like 3 ms commit), 2.5× raw |
+
+## API
+
+Every write needs an `Idempotency-Key` header.
+
+| method | path | what |
+|---|---|---|
+| POST | `/reservations` | hold a cart for 5 minutes: `{"lines":[{"sku","qty"}],"ship_to":{"x_km","y_km"}}` |
+| POST | `/checkout` | `{"reservation_id"}` **or** `{"lines", "ship_to"}` (one-step) |
+| GET | `/orders/{id}` | order, shipments and saga history |
+| GET | `/orders/{id}/explain` | why these nodes (chosen, rejected with reasons, greedy comparison) |
+| POST | `/allocation/preview` | read-only: what would be picked right now |
+| GET | `/reservations/{id}` | a hold and its plan |
+| GET | `/api/invariants` | live self-check |
+
+Checkout answers: `201 CONFIRMED`, `402 PAYMENT_DECLINED / PAYMENT_FAILED`,
+`202 PAYMENT_UNKNOWN` (still resolving; poll the order), `409 OUT_OF_STOCK`,
+`410 RESERVATION_EXPIRED`, `422 IDEMPOTENCY_KEY_REUSED`.
+
+## Layout
+
+```
+app/        the service (see DESIGN.md §2 for what each module does)
+mockpay/    mock payment provider: 15% decline, 5% timeout (half of those still charge)
+harness/    data generator, load, chaos, replay, invariant checker, benchmarks, scenarios
+tests/      pytest: allocation (incl. property test vs brute force), races, saga, recovery, chaos
+docs/       DESIGN.md, DEFENCE.md
+```
+
+## Known limits
+
+* One Postgres primary is a single point of failure, and the throughput ceiling of the
+  whole system.
+* A hold's nodes are fixed when it is created. If better stock appears before payment,
+  we don't re-plan.
+* No partial fulfilment: an order ships whole or not at all.
+* The mock provider keeps state in memory: restart it and the money check loses its ledger.
+* A `PAYMENT_UNKNOWN` order keeps its stock until the provider answers. If the provider
+  is down for hours, those units stay held (on purpose: we never release on a guess).
+* Distance is straight-line km on a 1000×1000 grid, not road distance.
+* API replicas run one uvicorn worker each, so throughput is bound by Python. Scale by
+  adding replicas.
+
+## With another week
+
+1. Postgres HA (Patroni or a managed service) and a connection pooler (PgBouncer).
+2. A transactional outbox so `CONFIRMED` orders publish an event exactly once.
+3. Re-plan at payment time when a cheaper plan has appeared, and allow partial fulfilment.
+4. Adaptive buckets: split a SKU automatically when its lock wait time climbs.
+5. Real road distances and shipping cost instead of km, with per-node capacity limits.
+6. Load-test in the cloud, and a Grafana board on the existing `/metrics`.

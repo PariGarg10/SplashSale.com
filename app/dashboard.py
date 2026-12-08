@@ -64,7 +64,7 @@ def summary() -> dict:
                   MAX(s.bucket)::int + 1 AS buckets
            FROM stock s JOIN skus k ON k.id = s.sku
            GROUP BY s.sku, k.name, k.price_minor
-           ORDER BY s.sku""")
+           ORDER BY s.sku LIKE 'EX-%%', s.sku""")
     statuses = db.fetch_all("SELECT status, COUNT(*)::int AS n FROM orders GROUP BY status")
     recent = db.fetch_all(
         """SELECT o.id, o.status, o.amount_minor, o.created_at,
