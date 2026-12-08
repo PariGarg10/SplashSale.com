@@ -21,7 +21,7 @@ x-app-env: &app-env
   DATABASE_URL: postgresql://holdfast:holdfast@db:5432/holdfast
   PAYMENT_URL: http://payments:9000
   RESERVATION_TTL_S: ${RESERVATION_TTL_S:-300}
-  ALLOW_PAYMENT_HINT: ${ALLOW_PAYMENT_HINT:-true}
+  ALLOW_PAYMENT_HINT: ${ALLOW_PAYMENT_HINT:-false}   # demo only; harness/demo_mode.sh turns it on
 
 services:
   db:

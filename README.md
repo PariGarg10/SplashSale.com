@@ -35,6 +35,14 @@ nginx load balancer. A one-off seed job loads the demo data first.
 so a Postgres already installed on your laptop doesn't clash). If 5433 is taken too, pick
 another: `DB_PORT=5434 docker compose up -d`.
 
+**Demo mode (payment control).** For demos, a checkout may send `"payment_outcome":
+"charge" | "decline" | "timeout"` to force what the mock provider does. That is **off by
+default** and must stay off in production: otherwise anyone could choose their own payment
+result. `make scenarios`, `make crash-demo` and `make report` turn it on for you
+(`harness/demo_mode.sh`). To use the dashboard's payment dropdown, start with
+`ALLOW_PAYMENT_HINT=true docker compose up -d`. A plain `docker compose up -d` turns it
+off again.
+
 **Tip:** `RESERVATION_TTL_S=60 docker compose up -d` shortens holds to 1 minute, so the
 chaos run doesn't have to wait 5 minutes for abandoned carts to expire.
 

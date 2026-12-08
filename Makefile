@@ -1,10 +1,13 @@
 # Shortcuts. Everything also works with plain docker compose commands (see README).
 TOOL = docker compose run --rm -T harness
 
-.PHONY: up down test scenarios crash-demo chaos export-data load replay check bench-alloc bench-hot report lint logs
+.PHONY: up demo down test scenarios crash-demo chaos export-data load replay check bench-alloc bench-hot report lint logs
 
 up:            ## start the whole stack (dashboard on http://localhost:8080)
 	docker compose up -d --build
+
+demo:          ## turn on the demo-only payment control (payment_outcome); off by default
+	harness/demo_mode.sh
 
 down:          ## stop everything and delete the data
 	docker compose down -v
@@ -14,6 +17,7 @@ test:          ## run the automated tests in Docker against a throwaway Postgres
 	docker compose --profile tools rm -sf testdb
 
 scenarios:     ## replay the worked examples from the problem statement against the live stack
+	harness/demo_mode.sh
 	$(TOOL) python scenarios.py
 
 crash-demo:    ## kill app1 mid-saga and watch app2 finish the order

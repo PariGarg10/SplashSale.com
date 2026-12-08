@@ -11,7 +11,7 @@ TOOL="docker compose run --rm -T harness"
 
 rm -f harness/out/*.json harness/out/junit.xml
 echo "== 1/4 tests";      docker compose --profile tools run --rm -T tests; docker compose --profile tools rm -sf testdb >/dev/null
-echo "== 2/4 scenarios";  $TOOL python scenarios.py
+echo "== 2/4 scenarios";  harness/demo_mode.sh; $TOOL python scenarios.py
 echo "== 3/4 chaos run";  harness/chaos.sh "${1:-5000}" app1
 echo "== 4/4 benchmarks"; $TOOL python alloc_bench.py --orders 1000; $TOOL python hot_sku_bench.py --seconds 6
 $TOOL python report.py

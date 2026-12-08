@@ -163,6 +163,9 @@ def idempotent_replay(conn, http):
 def main():
     banner(f"worked examples against {API_URL}")
     with connect() as conn, client() as http:
+        if not http.get("/api/dashboard").json().get("payment_hints"):
+            raise SystemExit("The payment examples need demo mode (off by default).\n"
+                             "Run harness/demo_mode.sh first (or: make scenarios).")
         for run in (hold_and_expiry, last_unit_race, payment_declined, payment_unknown,
                     fewest_shipments, safety_stock, idempotent_replay):
             run(conn, http)

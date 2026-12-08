@@ -4,6 +4,8 @@
 # load balancer; app2 finds the persisted saga, finishes allocation, and answers 201.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+export ALLOW_PAYMENT_HINT=true      # the demo forces "charge"; see demo_mode.sh
+harness/demo_mode.sh
 
 KEY="crash-demo-$(date +%s)"
 BODY='{"lines":[{"sku":"EX-A","qty":1}],"ship_to":{"x_km":0,"y_km":0},"payment_outcome":"charge"}'
