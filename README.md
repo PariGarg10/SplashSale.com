@@ -58,7 +58,7 @@ make report       # tests + scenarios + chaos run + benchmarks -> harness/out/re
 Or one at a time:
 
 ```bash
-make test         # 68 automated tests against a real Postgres (in Docker)
+make test         # 78 automated tests against a real Postgres (in Docker)
 make scenarios    # the 7 worked examples from the problem, live, PASS/FAIL each
 make crash-demo   # kill app1 right after payment; app2 finishes the order
 make chaos        # Definition of Done: 5,000 checkouts + kill -9 + replay + invariants
@@ -106,14 +106,14 @@ The full report is committed: [`harness/out/report.html`](harness/out/report.htm
 
 | check | result |
 |---|---|
-| automated tests | 67 passed, 1 skipped (a declined order never reaches allocation) |
+| automated tests | 77 passed, 1 skipped (a declined order never reaches allocation) |
 | worked examples | 7/7 PASS; crash demo: `PAID` by app1 → `CONFIRMED` by app2 |
-| 5,000 checkouts, app1 killed at 8 s | 0 gave up; 2 requests retried with the same key (502s while app1 was down); app1 served 1,040, app2 3,960 |
-| replay 500 keys | 500/500 identical, orders 817 → 817 |
-| invariants after holds expire | 13/13 PASS (incl. 5 client-view checks), reserved = 0, revenue 8,393,361 = captured 8,393,361 |
+| 5,000 checkouts, app1 killed at 8 s | 0 gave up; 62 requests retried with the same key (502/503 while app1 was down); app1 served 535, app2 4,465 |
+| replay 500 keys | 500/500 identical, orders 826 → 826 |
+| invariants after holds expire | 13/13 PASS (incl. 5 client-view checks), reserved = 0, revenue 8,409,357 = captured 8,409,357 |
 | allocation split rate (greedy → ours) | 96.1% → 58.8% realistic; 99.2% → 0.0% trap carts |
 | allocation km per order (greedy → ours) | 597 → 579 realistic (3% less); 316 → 478 trap carts (**51% more**: one far parcel beats two near ones, see below) |
-| hot SKU, 64 buyers, 8 buckets | 3.2–4.3× throughput across runs (3.37× in this run; cloud-like 3 ms commit), 2.5× raw |
+| hot SKU, 64 buyers, 8 buckets | 3.2–4.3× throughput across runs (3.49× in this run; cloud-like 3 ms commit), 2.5× raw |
 
 ## API
 

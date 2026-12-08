@@ -374,7 +374,7 @@ the chaos run: **500/500 replays identical, orders 813 → 813**.
 
 ## 10. Tests (aimed at risk, not happy paths)
 
-68 tests (`tests/`), all against a **real Postgres**, because locks and constraints
+78 tests (`tests/`), all against a **real Postgres**, because locks and constraints
 don't exist in a fake.
 
 | file | what it tries to break |
@@ -382,9 +382,11 @@ don't exist in a fake.
 | `test_allocation.py` | worked examples, safety stock, splitting, determinism, budget, **property test vs brute force**, more than 24 candidate nodes (still valid, never worse than greedy) |
 | `test_reservations.py` | last-unit race on 2 replicas, 200 buyers for 48 units, hot buckets, multi-bucket orders, CHECK constraint (never a 500), losing every race while stock exists is 503 BUSY not 409 (`test_busy.py`), expiry racing checkout |
 | `test_checkout.py` | every payment outcome, unknown → charged / not charged / unreachable, refund path, expired & reused reservations, stuck unknown payments flagged after 10 checks / 10 minutes |
-| `test_idempotency.py` | replay, concurrent duplicates, body mismatch, missing key, takeover after crash, **two replicas retrying a dead owner's key at every crash point**, replayed 202 |
+| `test_idempotency.py` | replay, concurrent duplicates, body mismatch, missing key, takeover after crash, **two replicas retrying a dead owner's key at every crash point**, replayed 202, a slow request keeps its claim, old keys cleaned up (never in-progress ones) |
 | `test_recovery.py` | crash at 3 points × 3 payment outcomes; audit log shows who finished; the dashboard counts the rescued order |
 | `test_chaos.py` | 5 seeds × 160 random buyers on 2 replicas with random crashes, then: stock balances, nothing left reserved, **money adds up exactly** |
+| `test_api.py` | the HTTP layer: a bad body is `422 INVALID_REQUEST` with the field named (not FastAPI's `{"detail"}`), preview with no stock has a message, 404 has the same shape |
+| `test_busy.py` | losing every stock race while stock exists is a retryable `503 BUSY`, a real sell-out is still 409, 60 buyers on a hot node with stock elsewhere all succeed |
 | `test_test_data.py` | the CSV loader: the sample loads, export → load gives back the same data, and 10 kinds of broken file are each rejected with the right message |
 
 The `FakeGateway` in tests behaves like a real provider (idempotent by key, can be
