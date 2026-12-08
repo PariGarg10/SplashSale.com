@@ -30,7 +30,7 @@ class Settings:
 
 def load() -> Settings:
     return Settings(
-        database_url=_get("DATABASE_URL", "postgresql://holdfast:holdfast@localhost:5432/holdfast"),
+        database_url=_get("DATABASE_URL", "postgresql://holdfast:holdfast@localhost:5433/holdfast"),
         replica_id=_get("REPLICA_ID", socket.gethostname()),
         payment_url=_get("PAYMENT_URL", "http://localhost:9000"),
         payment_timeout_s=_get("PAYMENT_TIMEOUT_S", 1.5, float),

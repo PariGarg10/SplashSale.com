@@ -31,6 +31,10 @@ nginx load balancer. A one-off seed job loads the demo data first.
 | http://localhost:9000/charges | the mock provider's ledger |
 | http://localhost:8080/metrics | Prometheus metrics |
 
+**Ports:** the stack uses 8080, 8001, 8002 and 9000, and Postgres on **5433** (not 5432,
+so a Postgres already installed on your laptop doesn't clash). If 5433 is taken too, pick
+another: `DB_PORT=5434 docker compose up -d`.
+
 **Tip:** `RESERVATION_TTL_S=60 docker compose up -d` shortens holds to 1 minute, so the
 chaos run doesn't have to wait 5 minutes for abandoned carts to expire.
 
