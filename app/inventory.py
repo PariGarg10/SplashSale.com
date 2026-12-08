@@ -8,6 +8,8 @@ sorted by (sku, node_id, bucket).
 """
 from __future__ import annotations
 
+from psycopg import errors
+
 
 class Shortage(Exception):
     """A node no longer has the units the plan expected: another buyer got there first.
@@ -42,7 +44,20 @@ def snapshot(cur, skus) -> list[dict]:
 
 def hold(cur, sku: str, node_id: str, qty: int) -> list[tuple[int, int]]:
     """Move `qty` units of one SKU at one node from available to reserved.
-    Returns [(bucket, qty), ...]. Raises Shortage if the node can no longer cover it."""
+    Returns [(bucket, qty), ...]. Raises Shortage if the node can no longer cover it.
+
+    The WHERE clauses below already stop overselling. If the `no_oversell` CHECK fires
+    anyway (a bug, or someone lowering on_hand at the same moment), we still treat it as
+    "this node ran out": the caller re-plans or answers 409, never 500. The savepoint is
+    what lets the transaction carry on after the failed statement."""
+    try:
+        with cur.connection.transaction():
+            return _hold(cur, sku, node_id, qty)
+    except errors.CheckViolation:
+        raise Shortage(sku, node_id) from None
+
+
+def _hold(cur, sku: str, node_id: str, qty: int) -> list[tuple[int, int]]:
     # 1. One bucket with enough stock that nobody is writing right now (no waiting).
     bucket = _attempt(cur, _SKIP_BUSY, {"sku": sku, "node": node_id, "qty": qty})
     if bucket is not None:

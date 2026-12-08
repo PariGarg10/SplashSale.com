@@ -4,12 +4,12 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from psycopg import errors
 
-from app import db
+from app import db, inventory
 from app.errors import AppError
 from app.saga import SagaRunner
 from app.workers import Workers
 
-from .conftest import assert_invariants, expire_all_holds, seed, stock_of
+from .conftest import assert_invariants, expire_all_holds, order_count, seed, stock_of
 
 NODES = [("W1", "warehouse", 10, 0), ("W2", "warehouse", 40, 0), ("S7", "store", 5, 0)]
 
@@ -86,6 +86,41 @@ def test_check_constraint_is_the_last_line_of_defence(clean):
     with pytest.raises(errors.CheckViolation):
         with db.transaction() as cur:
             cur.execute("UPDATE stock SET reserved = 2 WHERE sku = 'A' AND node_id = 'S7'")
+
+
+# Simulates a bug: the guarded UPDATE without its "available >= qty" check.
+_UNGUARDED = """
+    UPDATE stock SET reserved = reserved + %(qty)s
+    WHERE sku = %(sku)s AND node_id = %(node)s
+    RETURNING bucket
+"""
+
+
+def test_check_violation_in_hold_becomes_shortage(clean, monkeypatch):
+    seed(NODES, [("A", 100)], [("A", "W1", 3, 0, 1)])
+    monkeypatch.setattr(inventory, "_SKIP_BUSY", _UNGUARDED)
+
+    with db.transaction() as cur:
+        with pytest.raises(inventory.Shortage):
+            inventory.hold(cur, "A", "W1", 5)          # 5 > 3 on hand: the CHECK fires
+        cur.execute("SELECT 1 AS ok")                  # the transaction is still usable
+        assert cur.fetchone()["ok"] == 1
+    assert stock_of("A", "W1") == {"available": 3, "reserved": 0, "sold": 0}
+
+
+def test_check_violation_at_checkout_is_409_not_500(make_shop, gateway, monkeypatch):
+    seed(NODES, [("A", 100)], [("A", "W1", 3, 0, 1)])
+    shop = make_shop(gateway)
+    real_hold = inventory._hold
+
+    def overshoot(cur, sku, node_id, qty):           # the planner asked for 1; the "bug" takes 9
+        return real_hold(cur, sku, node_id, qty + 8)
+    monkeypatch.setattr(inventory, "_SKIP_BUSY", _UNGUARDED)
+    monkeypatch.setattr(inventory, "_hold", overshoot)
+
+    assert _status(lambda: shop.checkout("k1", lines=[("A", 1)])) == 409
+    assert order_count() == 0 and not gateway.captured()
+    assert stock_of("A", "W1") == {"available": 3, "reserved": 0, "sold": 0}
 
 
 def test_expiry_racing_checkout_never_double_counts(make_shop, gateway):
