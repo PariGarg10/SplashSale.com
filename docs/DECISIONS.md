@@ -95,15 +95,28 @@ capacity). Then a solver with a time limit wins.
 
 ---
 
-## D6. Idempotency stored in Postgres, same transaction as the work
+## D6. Idempotency keys in Postgres, backed by UNIQUE keys on the work
 
-**Picked:** an `idempotency_keys` table with a claim, the stored response, and a hash of the
-request body. Also a `UNIQUE` key on orders and reservations as a second safety net.
+**Picked:** an `idempotency_keys` table (claim, request-body hash, stored response) in the
+same Postgres as the orders. A request runs as **three separate transactions**:
+1. **claim** the key (`IN_PROGRESS`, with a 15 s lease),
+2. **do the work** (reserve / checkout, each in its own transactions),
+3. **store** the response (`DONE`).
+
+A crash can land between any two of them. What actually stops duplicates is that the work
+itself is keyed: `orders.idempotency_key` and `reservations.idempotency_key` are `UNIQUE`.
+So when a retry takes over an expired claim and runs the handler again, the handler
+*finds* the order the first attempt created instead of making a second one. The key table
+gives fast replays and the 422-on-different-body check; the `UNIQUE` keys are the
+guarantee. (Tested: `test_two_replicas_retry_after_the_owner_died_one_order`, at every
+crash point.)
 
 **Also looked at**
-* *Redis with a TTL:* the key and the order could disagree after a crash.
-* *Keys in nginx or an API gateway:* the gateway can't know whether the business work
-  finished.
+* *One transaction around claim + work + response:* can't work, because the payment call
+  is in the middle, and you can't roll back a charge.
+* *Redis with a TTL:* the key and the order live in two systems and can disagree after a
+  crash.
+* *Keys in nginx or an API gateway:* the gateway can't know whether the work finished.
 
 ---
 

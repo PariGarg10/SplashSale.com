@@ -8,7 +8,14 @@ from app import db, faults, idempotency
 from app.errors import IdempotencyKeyReused, MissingIdempotencyKey
 from app.faults import SimulatedCrash
 
-from .conftest import assert_invariants, expire_all_leases, order_count, seed
+from .conftest import (
+    FakeGateway,
+    assert_invariants,
+    expire_all_leases,
+    order_count,
+    recover_everything,
+    seed,
+)
 
 NODES = [("W1", "warehouse", 10, 0)]
 BODY = {"lines": [{"sku": "A", "qty": 1}]}
@@ -100,3 +107,18 @@ def test_two_replicas_retry_after_the_owner_died_one_order(make_shop, gateway, c
     assert order_count() == 1
     assert len(gateway.captured()) == 1          # the card was charged once
     assert_invariants()
+
+
+def test_replayed_202_stays_202_and_the_order_has_the_final_status(make_shop):
+    # Documented API behaviour: a replay returns the ORIGINAL answer, even after the
+    # order has settled. Clients poll GET /orders/{id} for the final status.
+    seed(NODES, [("A", 999)], [("A", "W1", 50, 0, 1)])
+    gw = FakeGateway("timeout_charged")         # charged, but the caller only sees a timeout
+    first = call(make_shop(gw), "k-202")
+    assert (first.status, first.body["status"]) == (202, "PAYMENT_UNKNOWN")
+
+    recover_everything(gw)                      # the provider is asked; the order settles
+
+    assert call(make_shop(gw), "k-202") == first
+    final = db.fetch_one("SELECT status FROM orders WHERE id = %s", (first.body["order_id"],))
+    assert final["status"] == "CONFIRMED"

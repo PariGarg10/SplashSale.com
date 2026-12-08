@@ -54,6 +54,13 @@ Even if my Python code had a bug and tried to oversell, **Postgres refuses the w
 and the whole transaction rolls back. It's my last line of defence. There's a test that
 tries it on purpose (`test_check_constraint_is_the_last_line_of_defence`).
 
+**And the customer still gets a sensible answer.** `hold()` runs inside a savepoint and
+catches that CHECK error, turning it into `Shortage` ("this node ran out"). The caller
+then re-plans, or answers **409 out of stock**, never a **500**. The savepoint matters:
+without it, one failed statement would poison the whole transaction. Tests simulate the
+bug (an UPDATE missing its `available >= qty` guard) and check for a 409, no order, no
+charge, and stock unchanged.
+
 ---
 
 ## 4. Zero oversell without a global lock (hard core #1)
@@ -255,6 +262,18 @@ tells the provider to refuse that key from now on, so a late charge can't land a
 we've given the stock away. The mock implements this; a real provider's "cancel payment
 intent" does the same job.
 
+**If asked "what if a real provider can't void a key it hasn't seen?":** then I'd switch
+to **authorise, then capture**. Authorise the card first (this only reserves the money,
+and the authorisation expires by itself if nobody captures it), and capture only after the
+stock is allocated. An unknown authorisation just lapses, so no money moves by mistake.
+This is listed under Known limits in the README.
+
+**Stuck orders get a human.** If an order is still `PAYMENT_UNKNOWN` after **10 checks or
+10 minutes**, we write one "needs manual review" event, the `holdfast_stuck_unknown_orders`
+gauge goes up (so an alert can fire), and the dashboard tile turns amber. The order
+**keeps retrying**: flagging tells a person to look, it does not decide anything about
+the money.
+
 ### Idempotent payment calls
 
 Every order has one provider key: `order-<uuid>`. Sending the same charge twice returns
@@ -303,10 +322,17 @@ Every write needs an `Idempotency-Key` header.
 | same key, first server **died** | its claim expires after 15 s; we take over. The handler finds the order the first attempt created (orders have a UNIQUE `idempotency_key`) instead of making a new one |
 | same key, **different body** | 422 IDEMPOTENCY_KEY_REUSED (we store a SHA-256 of the body) |
 | business errors (409 out of stock) | saved too, so a replay gets the same 409 |
+| replay of a **202** (payment unknown) | the same 202 again, even after the order settled. The client polls `GET /orders/{id}` for the final status |
+
+**Three transactions, not one.** Claim the key → do the work → store the response. They
+can't be one transaction, because the card charge happens in the middle and can't be
+rolled back. So a crash can land between any two of them.
 
 **Why two layers (key table + unique keys on orders/reservations)?** The key table gives
 "replay the same response". The unique column is what makes "never create a second
-order" true even after a crash, because the database enforces it.
+order" true even after a crash, because the database enforces it. Test: the first owner
+dies at each of the 4 crash points, then **two replicas retry the same key at the same
+moment**. Both get the same answer, with 1 order and 1 charge.
 
 **Proof:** `test_retry_while_first_call_is_running…` (10 copies at once → 1 order) and
 the chaos run: **500/500 replays identical, orders 813 → 813**.
@@ -315,15 +341,15 @@ the chaos run: **500/500 replays identical, orders 813 → 813**.
 
 ## 10. Tests (aimed at risk, not happy paths)
 
-45 tests (`tests/`), all against a **real Postgres**, because locks and constraints
+56 tests (`tests/`), all against a **real Postgres**, because locks and constraints
 don't exist in a fake.
 
 | file | what it tries to break |
 |---|---|
-| `test_allocation.py` | worked examples, safety stock, splitting, determinism, budget, **property test vs brute force** |
-| `test_reservations.py` | last-unit race on 2 replicas, 200 buyers for 48 units, hot buckets, multi-bucket orders, CHECK constraint, expiry racing checkout |
-| `test_checkout.py` | every payment outcome, unknown → charged / not charged / unreachable, refund path, expired & reused reservations |
-| `test_idempotency.py` | replay, concurrent duplicates, body mismatch, missing key, takeover after crash |
+| `test_allocation.py` | worked examples, safety stock, splitting, determinism, budget, **property test vs brute force**, more than 24 candidate nodes (still valid, never worse than greedy) |
+| `test_reservations.py` | last-unit race on 2 replicas, 200 buyers for 48 units, hot buckets, multi-bucket orders, CHECK constraint (and its 409, not 500), expiry racing checkout |
+| `test_checkout.py` | every payment outcome, unknown → charged / not charged / unreachable, refund path, expired & reused reservations, stuck unknown payments flagged after 10 checks / 10 minutes |
+| `test_idempotency.py` | replay, concurrent duplicates, body mismatch, missing key, takeover after crash, **two replicas retrying a dead owner's key at every crash point**, replayed 202 |
 | `test_recovery.py` | crash at 3 points × 3 payment outcomes; audit log shows who finished; the dashboard counts the rescued order |
 | `test_chaos.py` | 5 seeds × 160 random buyers on 2 replicas with random crashes, then: stock balances, nothing left reserved, **money adds up exactly** |
 

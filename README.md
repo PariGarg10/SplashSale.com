@@ -50,7 +50,7 @@ make report       # tests + scenarios + chaos run + benchmarks -> harness/out/re
 Or one at a time:
 
 ```bash
-make test         # 45 automated tests against a real Postgres (in Docker)
+make test         # 56 automated tests against a real Postgres (in Docker)
 make scenarios    # the 7 worked examples from the problem, live, PASS/FAIL each
 make crash-demo   # kill app1 right after payment; app2 finishes the order
 make chaos        # Definition of Done: 5,000 checkouts + kill -9 + replay + invariants
@@ -99,6 +99,12 @@ Checkout answers: `201 CONFIRMED`, `402 PAYMENT_DECLINED / PAYMENT_FAILED`,
 `202 PAYMENT_UNKNOWN` (still resolving; poll the order), `409 OUT_OF_STOCK`,
 `410 RESERVATION_EXPIRED`, `422 IDEMPOTENCY_KEY_REUSED`.
 
+**Replaying a 202.** A replay always returns the *original* answer. So if the first call
+got `202 PAYMENT_UNKNOWN`, replaying the same key returns that same 202 (same `order_id`),
+even after the order has settled. To learn the outcome, poll `GET /orders/{id}` until
+`status` is final (`CONFIRMED`, `PAYMENT_DECLINED`, `PAYMENT_FAILED` or `REFUNDED`).
+Replays never trigger a second charge.
+
 ## Layout
 
 ```
@@ -117,8 +123,17 @@ docs/       DESIGN.md, DEFENCE.md, DECISIONS.md
   we don't re-plan.
 * No partial fulfilment: an order ships whole or not at all.
 * The mock provider keeps state in memory: restart it and the money check loses its ledger.
+* **Settling an unknown payment relies on the provider's void.** When a charge timed out
+  and the provider has no record of it, we *void* the key, so a slow charge can't land
+  after we give the stock back. Our mock supports that, but a real provider may not be
+  able to block a key that it hasn't seen yet. The fallback is **authorise, then capture**:
+  authorise first (the authorisation expires on its own if never captured), and capture
+  only after stock is allocated. An unknown authorisation then just lapses and never
+  becomes a charge.
 * A `PAYMENT_UNKNOWN` order keeps its stock until the provider answers. If the provider
   is down for hours, those units stay held (on purpose: we never release on a guess).
+  After 10 checks or 10 minutes the order is flagged for manual review (dashboard tile,
+  `holdfast_stuck_unknown_orders` gauge, an audit event) and keeps retrying.
 * Distance is straight-line km on a 1000×1000 grid, not road distance.
 * API replicas run one uvicorn worker each, so throughput is bound by Python. Scale by
   adding replicas.
