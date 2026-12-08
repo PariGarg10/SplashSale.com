@@ -148,7 +148,10 @@ def test_allocation_failure_after_payment_refunds_and_releases(shop_with, monkey
 
     resp = shop.checkout("k1", lines=[("A", 1)])
 
+    assert resp.status == 409
     assert resp.body["status"] == "REFUNDED"
+    assert resp.body["error"] == "ALLOCATION_FAILED"
+    assert resp.body["message"] == "payment refunded; stock could not be allocated"
     assert gw.ledger[f"order-{resp.body['order_id']}"] == "refunded"
     assert stock_of("A", "W1") == {"available": 10, "reserved": 0, "sold": 0}
 

@@ -50,6 +50,9 @@ class Shop:
         self.runner.drive(order_id, owner=owner)
         faults.point("before_response")
         body = orders.view(order_id)
+        if body["status"] == "REFUNDED":   # an error answer: say so in the usual shape
+            body = {"error": "ALLOCATION_FAILED",
+                    "message": "payment refunded; stock could not be allocated", **body}
         return Response(orders.http_status(body["status"]), body)
 
     def _plan_and_hold(self, fn, lines=None, ship_to=None):

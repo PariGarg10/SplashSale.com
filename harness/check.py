@@ -84,7 +84,10 @@ def client_view_checks(conn, results_path) -> list[tuple[str, list]]:
         and db[r["key"]]["lines"] == shipped(r["response"]))]
     declined = [r["key"] for r in sent if r["status"] == 402 and not (
         r["key"] in db and db[r["key"]]["status"] in ("PAYMENT_DECLINED", "PAYMENT_FAILED"))]
-    ghost = [r["key"] for r in sent if r["status"] == 409 and r["key"] in db]
+    # 409 OUT_OF_STOCK must create nothing; 409 ALLOCATION_FAILED is a refunded order
+    ghost = [r["key"] for r in sent if r["status"] == 409 and (
+        db[r["key"]]["status"] != "REFUNDED" if r["key"] in db
+        else r["response"].get("error") == "ALLOCATION_FAILED")]
     stuck = [r["key"] for r in sent if r["status"] == 202 and (
         r["key"] not in db or db[r["key"]]["status"] not in ("CONFIRMED", "PAYMENT_FAILED",
                                                              "PAYMENT_DECLINED", "REFUNDED"))]
@@ -92,7 +95,7 @@ def client_view_checks(conn, results_path) -> list[tuple[str, list]]:
     return [
         ("every 201 the shopper saw is a confirmed order with the same shipments", phantom),
         ("every 402 the shopper saw is a failed order", declined),
-        ("every 409 the shopper saw created no order", ghost),
+        ("every 409 the shopper saw created no order (or a refunded one)", ghost),
         ("every 202 'payment unknown' was resolved", stuck),
         ("no request was lost (client never gave up)", lost),
     ]
