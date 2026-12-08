@@ -4,6 +4,8 @@
 class AppError(Exception):
     status = 400
     code = "BAD_REQUEST"
+    store = True          # saved against the idempotency key; False = a retry runs again
+    retry_after_s = 0     # > 0 adds a Retry-After header
 
     def __init__(self, message: str = "", **details):
         super().__init__(message or self.code)

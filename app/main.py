@@ -9,6 +9,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import FastAPI, Header, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.responses import Response as RawResponse
 from fastapi.staticfiles import StaticFiles
@@ -18,7 +19,7 @@ from pydantic import BaseModel, Field, model_validator
 from . import allocation, dashboard, db, idempotency, metrics, orders, reservations
 from .checkout import Shop
 from .config import settings
-from .errors import AppError, NotFound
+from .errors import AppError, NotFound, OutOfStock
 from .payments import HttpPaymentGateway
 from .saga import SagaRunner, new_owner
 from .workers import Workers
@@ -93,7 +94,19 @@ async def stamp(request: Request, call_next):
 
 @app.exception_handler(AppError)
 async def app_error(_: Request, exc: AppError):
-    return JSONResponse(exc.body(), status_code=exc.status)
+    headers = {"Retry-After": str(exc.retry_after_s)} if exc.retry_after_s else None
+    return JSONResponse(exc.body(), status_code=exc.status, headers=headers)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_body(_: Request, exc: RequestValidationError):
+    """Same error shape as every other answer, instead of FastAPI's {"detail": [...]}."""
+    fields = [{"field": ".".join(str(p) for p in e["loc"] if p != "body") or "body",
+               "problem": e["msg"]} for e in exc.errors()]
+    first = fields[0] if fields else {"field": "body", "problem": "invalid"}
+    return JSONResponse({"error": "INVALID_REQUEST",
+                         "message": f"{first['field']}: {first['problem']}",
+                         "fields": fields}, status_code=422)
 
 
 def _reply(resp: idempotency.Response) -> JSONResponse:
@@ -161,7 +174,8 @@ def preview(body: ReservationIn):
         nodes = reservations.candidate_nodes(cur, need, (body.ship_to.x_km, body.ship_to.y_km))
     plan = allocation.best_plan(need, nodes)
     if plan is None:
-        return JSONResponse({"error": "OUT_OF_STOCK"}, status_code=409)
+        sku = reservations.short_sku(need, nodes)
+        raise OutOfStock(f"not enough stock for {sku}", sku=sku)
     return allocation.explain(need, nodes, plan, allocation.greedy(need, nodes))
 
 

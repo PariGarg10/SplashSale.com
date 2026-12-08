@@ -36,8 +36,8 @@ def create(cur, *, key: str, lines: list[tuple[str, int]], ship_to: tuple[float,
 
     plan = allocation.best_plan(need, nodes)
     if plan is None:
-        raise OutOfStock(f"not enough stock for {_short_sku(need, nodes)}",
-                         sku=_short_sku(need, nodes))
+        raise OutOfStock(f"not enough stock for {short_sku(need, nodes)}",
+                         sku=short_sku(need, nodes))
     explanation = allocation.explain(need, nodes, plan, allocation.greedy(need, nodes))
 
     reservation_id = uuid.uuid4()
@@ -198,7 +198,7 @@ def candidate_nodes(cur, need, ship_to) -> list[allocation.Node]:
     return [allocation.Node(id=i, **v) for i, v in sorted(nodes.items())]
 
 
-def _short_sku(need, nodes) -> str:
+def short_sku(need, nodes) -> str:
     for sku, qty in need.items():
         if sum(n.can_give(sku) for n in nodes) < qty:
             return sku

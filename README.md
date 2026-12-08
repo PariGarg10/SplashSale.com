@@ -124,6 +124,11 @@ Checkout answers: `201 CONFIRMED`, `402 PAYMENT_DECLINED / PAYMENT_FAILED`,
 `202 PAYMENT_UNKNOWN` (still resolving; poll the order), `409 OUT_OF_STOCK`,
 `410 RESERVATION_EXPIRED`, `422 IDEMPOTENCY_KEY_REUSED`.
 
+**Errors** always have the same shape: `{"error": "CODE", "message": "what went wrong"}`,
+sometimes with extra fields (`sku` for `OUT_OF_STOCK`). A body that fails validation gets
+`422 {"error": "INVALID_REQUEST", "message": "lines: Field required", "fields": [...]}`,
+not FastAPI's default `{"detail": [...]}`.
+
 **Replaying a 202.** A replay always returns the *original* answer. So if the first call
 got `202 PAYMENT_UNKNOWN`, replaying the same key returns that same 202 (same `order_id`),
 even after the order has settled. To learn the outcome, poll `GET /orders/{id}` until
