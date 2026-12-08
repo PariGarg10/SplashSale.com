@@ -99,6 +99,7 @@ Fewest shipments, then shortest distance, then node ids (deterministic). We sear
 sets of size 1…4 among the 24 most useful nodes plus greedy's own, stopping at the first
 size that covers the order: at most C(24,4) = 10,626 sets, capped at 20,000; p95 < 0.5 ms.
 Never worse than greedy; split rate 96% → 59% (realistic) and 99% → 0% (trap carts).
+One extra parcel always outweighs distance: on trap carts we drive 51% further for one box.
 
 ## 7. Deliberately left out
 

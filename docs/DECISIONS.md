@@ -90,6 +90,13 @@ better than being wrong with money.
 **Proof it's good enough:** a property test compares it with brute force on random
 small networks. On the benchmark p95 is under 0.5 ms.
 
+**Parcels before kilometres.** Plans are compared by (parcels, km, node ids), so one more
+parcel always loses, whatever km it saves. Measured cost: 3% *less* km on realistic carts,
+51% *more* on trap carts. Each parcel has a fixed handling and carrier cost and the
+customer gets one box, and the brief ranks shipments first. Considered: a guardrail that
+rejects a 1-parcel plan more than X% longer than the best 2-parcel plan. Left out because
+X is a business number, not mine to guess.
+
 **I'd change my mind if** carts got large (20+ items) or costs got complex (carrier rates,
 capacity). Then a solver with a time limit wins.
 
@@ -140,3 +147,27 @@ every push.
 **Why:** a number backed by a command anyone can rerun is much stronger than a number in a
 README. The invariant checker is written separately from the app on purpose, so it can't
 share the app's bugs.
+
+---
+
+## D9. Keep a running request's idempotency claim alive
+
+**Problem:** a claim lasted 15 s, but a retry waits up to 20 s. A slow request (say, a
+payment provider taking its time) could lose its claim while still running, and the
+retry would start a second handler.
+
+**Picked:** the running request renews its claim every 5 s (a third of the lease) from a
+small background thread, and stops as soon as it finishes. A replica that dies stops
+renewing, so its claim still runs out after 15 s and a retry takes over, as before.
+
+**Also looked at**
+* *A claim longer than the longest wait (say 30 s):* one constant, no thread. But then a
+  dead replica's key stays blocked for 30 s, and "longest wait" is a guess that breaks the
+  day a step gets slower.
+* *Leave it:* it was already safe (handlers are keyed, and a test runs two handlers on one
+  key), but a second handler is wasted work and a confusing log line.
+
+**Test:** `test_a_slow_request_keeps_its_claim_so_a_retry_waits_instead_of_taking_over`:
+the lease is shortened to 0.6 s, the handler takes 1.5 s, and the retry still gets the
+first answer with the handler run once. Without renewal the test fails.
+

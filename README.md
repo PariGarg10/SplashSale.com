@@ -112,6 +112,7 @@ The full report is committed: [`harness/out/report.html`](harness/out/report.htm
 | replay 500 keys | 500/500 identical, orders 817 → 817 |
 | invariants after holds expire | 13/13 PASS (incl. 5 client-view checks), reserved = 0, revenue 8,393,361 = captured 8,393,361 |
 | allocation split rate (greedy → ours) | 96.1% → 58.8% realistic; 99.2% → 0.0% trap carts |
+| allocation km per order (greedy → ours) | 597 → 579 realistic (3% less); 316 → 478 trap carts (**51% more**: one far parcel beats two near ones, see below) |
 | hot SKU, 64 buyers, 8 buckets | 3.2–4.3× throughput across runs (3.37× in this run; cloud-like 3 ms commit), 2.5× raw |
 
 ## API
@@ -184,7 +185,18 @@ docs/       DESIGN.md, DEFENCE.md, DECISIONS.md
   is down for hours, those units stay held (on purpose: we never release on a guess).
   After 10 checks or 10 minutes the order is flagged for manual review (dashboard tile,
   `holdfast_stuck_unknown_orders` gauge, an audit event) and keeps retrying.
-* Distance is straight-line km on a 1000×1000 grid, not road distance.
+* **Parcels beat kilometres.** The allocator ranks fewest parcels first, so one extra
+  parcel always costs more than any distance saved. On trap carts that means ~50% more km
+  to send 1 parcel instead of 2. Why: each parcel has a fixed pick/pack/label and carrier
+  cost, and the customer gets one box. A cap like "no more than X% extra km" is easy to
+  add, but X is a business decision.
+* **Idempotency keys are kept 24 h.** After that the stored answer is gone, a retry runs
+  again (it still finds the same order, so no duplicate), and a different body with an
+  old key is no longer refused.
+* **Busy retries.** In a stampede a request can lose every race for stock while stock
+  still exists. It answers `503 BUSY` with `Retry-After: 1` (not saved against the key),
+  so clients must retry with the same key. A client that gives up on 503 misses the sale.
+* Distance is straight-line km on a map, not road distance.
 * API replicas run one uvicorn worker each, so throughput is bound by Python. Scale by
   adding replicas.
 

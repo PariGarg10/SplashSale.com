@@ -208,8 +208,29 @@ Measured: **p95 under 0.5 ms** per order.
 | 1,000 realistic carts | 96.1% | **58.8%** |
 | 500 "trap" carts | 99.2% | **0.0%** |
 
-Trade-off to admit: on trap carts our *distance* is higher (one far warehouse instead of
-two nearby stores). That's because the brief ranks **fewer shipments first**.
+| test set | km per order, greedy | ours |
+|---|---|---|
+| 1,000 realistic carts | 597 | 579 (3% less) |
+| 500 "trap" carts | 316 | **478 (51% more)** |
+
+**The trade-off, said plainly: parcels beat kilometres.** The rule compares parcels
+first, so **one extra parcel always costs more than any distance it would save**. On
+realistic carts that also happens to save a little distance. On trap carts (built so that
+two close stores cover the cart, but only a far warehouse covers it alone) we travel
+about half again as far to send one parcel instead of two. On my sample CSV data it is
+the same story: 10% less km on realistic carts, 33% more on traps.
+
+Why parcels first:
+* **Money:** each parcel pays its own pick, pack and label cost, and the carrier's minimum
+  charge. In a flash sale with cheap items, that fixed cost per parcel is bigger than the
+  extra kilometres.
+* **The customer:** one box, one tracking number, one delivery.
+* **The brief** ranks fewest shipments first.
+
+A guardrail I considered and left out: refuse a 1-parcel plan if it is more than X km
+(say 50%) longer than the best 2-parcel plan. It's a one-line change in `cost()`, but X is
+a business number (carrier rates, delivery promise), not an engineering one, so I'd ask
+the business before picking it.
 
 **Correctness proof in tests:** a property test (Hypothesis) generates 300 random small
 networks and compares my answer against **brute force over every possible node set**.
@@ -328,10 +349,12 @@ Every write needs an `Idempotency-Key` header.
 |---|---|
 | first request with a key | insert the key as `IN_PROGRESS`, run, save the response as `DONE` |
 | same key again, first one finished | return the **saved** response (same status code, same body) |
-| same key again **while the first is still running** | wait (poll every 50 ms, up to 20 s), then return the first one's response |
-| same key, first server **died** | its claim expires after 15 s; we take over. The handler finds the order the first attempt created (orders have a UNIQUE `idempotency_key`) instead of making a new one |
+| same key again **while the first is still running** | wait (poll every 50 ms, up to 20 s), then return the first one's response. The running request **renews its claim every 5 s**, so a slow but alive request is never taken over |
+| same key, first server **died** | it stops renewing, so its claim expires after 15 s; we take over. The handler finds the order the first attempt created (orders have a UNIQUE `idempotency_key`) instead of making a new one |
 | same key, **different body** | 422 IDEMPOTENCY_KEY_REUSED (we store a SHA-256 of the body) |
 | business errors (409 out of stock) | saved too, so a replay gets the same 409 |
+| 503 BUSY (lost every stock race, stock still exists) | **not** saved: the retry runs again |
+| key older than 24 h | deleted by the cleanup loop (DONE keys only, never IN_PROGRESS). A late retry still finds the same order through the UNIQUE key on orders |
 | replay of a **202** (payment unknown) | the same 202 again, even after the order settled. The client polls `GET /orders/{id}` for the final status |
 
 **Three transactions, not one.** Claim the key → do the work → store the response. They
@@ -503,6 +526,14 @@ chaos run ends with `reserved = 0`.
 A: The stock stays held and we keep asking, with backoff up to 30 s. That's deliberate:
 releasing on a guess could leave a paying customer with nothing. With more time I'd add
 an alert after N minutes and a manual-review queue.
+
+**Q: The idempotency claim lasts 15 s but a retry waits up to 20 s. Can two handlers
+run at once?**
+A: Not while the first one is alive: it renews its claim every 5 s, so the retry waits for
+its answer. Only a dead replica stops renewing, and then taking over is what we want.
+Even if two did run, it would be safe: the handlers are keyed (UNIQUE key on orders and
+holds), and a test runs exactly that race. Test for the renewal:
+`test_a_slow_request_keeps_its_claim_so_a_retry_waits_instead_of_taking_over`.
 
 **Q: Your lease is 15 s. What if a step takes longer?**
 A: Another replica may start the same step. That's safe: the payment uses the same key,
