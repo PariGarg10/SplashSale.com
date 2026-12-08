@@ -3,119 +3,206 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Holdfast · reservation &amp; allocation engine</title>
+  <title>Holdfast · control room</title>
+  <script>
+    // Pick the theme before the page paints, so it never flashes the wrong colours.
+    document.documentElement.dataset.theme = localStorage.getItem("theme")
+      || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  </script>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
+  <!-- Icons: drawn once here, used below with <use href="#i-name">. -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-anchor" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"/><path d="M12 7.5V21M5 12H2a10 10 0 0 0 20 0h-3M8 11h8"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+    <symbol id="i-bag" viewBox="0 0 24 24"><path d="M5 7h14l-1 13H6L5 7z"/><path d="M9 10V6a3 3 0 0 1 6 0v4"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></symbol>
+    <symbol id="i-flask" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3M7.5 15h9"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></symbol>
+    <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 3c1 3 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5 0 2 1 3 2 3 0-3-1-5 1-8.5z"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
+    <symbol id="i-buoy" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M5.6 5.6l3.6 3.6M14.8 14.8l3.6 3.6M18.4 5.6l-3.6 3.6M9.2 14.8l-3.6 3.6"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-card" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h3"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3l10 18H2z"/><path d="M12 10v4M12 17.5h.01"/></symbol>
+  </svg>
+
   <header class="topbar">
-    <div class="brand">
-      <span class="mark" aria-hidden="true"></span>
-      <div>
-        <h1>Holdfast</h1>
-        <p>Omnichannel reservation &amp; allocation engine</p>
-      </div>
-    </div>
-    <div class="status-strip">
-      <div id="replicas" class="replicas" aria-label="Replica health"></div>
-      <div id="invariant-badge" class="badge">checking…</div>
-      <span id="served-by" class="muted small"></span>
+    <a class="brand" href="#overview">
+      <span class="logo"><svg class="i"><use href="#i-anchor"/></svg></span>
+      <span class="brand-name">Holdfast</span>
+    </a>
+    <nav class="tabs" aria-label="Pages">
+      <a class="tab" href="#overview" data-page="overview"><svg class="i"><use href="#i-grid"/></svg>Overview</a>
+      <a class="tab" href="#shop" data-page="shop"><svg class="i"><use href="#i-bag"/></svg>Shop</a>
+      <a class="tab" href="#orders" data-page="orders"><svg class="i"><use href="#i-file"/></svg>Orders</a>
+      <a class="tab" href="#allocation" data-page="allocation"><svg class="i"><use href="#i-flask"/></svg>Allocation</a>
+      <a class="tab" href="#reliability" data-page="reliability"><svg class="i"><use href="#i-shield"/></svg>Reliability</a>
+    </nav>
+    <div class="status">
+      <span id="replicas" class="pills" aria-label="Replica health"></span>
+      <span id="invariant-badge" class="chip">checking…</span>
+      <span class="served">served by <span id="served-by"></span></span>
+      <button id="theme" class="icon-btn" type="button" aria-label="Switch light / dark theme">
+        <svg class="i only-light"><use href="#i-moon"/></svg><svg class="i only-dark"><use href="#i-sun"/></svg>
+      </button>
     </div>
   </header>
 
   <main>
-    <section class="kpis" aria-label="Totals">
-      <article class="kpi"><span class="kpi-label">Available online</span><strong id="kpi-available">–</strong><span class="kpi-sub" id="kpi-available-sub"></span></article>
-      <article class="kpi"><span class="kpi-label">Reserved</span><strong id="kpi-reserved">–</strong><span class="kpi-sub" id="kpi-reserved-sub"></span></article>
-      <article class="kpi"><span class="kpi-label">Sold</span><strong id="kpi-sold">–</strong><span class="kpi-sub" id="kpi-sold-sub"></span></article>
-      <article class="kpi"><span class="kpi-label">Orders confirmed</span><strong id="kpi-orders">–</strong><span class="kpi-sub" id="kpi-orders-sub"></span></article>
+    <!-- ============================================================ Overview -->
+    <section class="page" data-page="overview">
+      <div class="page-head"><h1>Overview</h1><p>Live stock and orders, refreshed every 2 seconds</p></div>
+
+      <div class="kpis">
+        <article class="card kpi"><span class="kpi-label"><i class="dot available"></i>Available online</span><strong id="kpi-available">–</strong><span id="kpi-available-sub" class="sub"></span></article>
+        <article class="card kpi"><span class="kpi-label"><i class="dot reserved"></i>Reserved</span><strong id="kpi-reserved">–</strong><span id="kpi-reserved-sub" class="sub"></span></article>
+        <article class="card kpi"><span class="kpi-label"><i class="dot sold"></i>Sold</span><strong id="kpi-sold">–</strong><span id="kpi-sold-sub" class="sub"></span></article>
+        <article class="card kpi"><span class="kpi-label">Orders confirmed</span><strong id="kpi-orders">–</strong><span id="kpi-orders-sub" class="sub"></span></article>
+      </div>
+
+      <div class="grid-2">
+        <article class="card">
+          <header class="card-head">
+            <div><h2>Stock by SKU</h2><p>Sold, reserved and available across all nodes</p></div>
+            <div class="legend"><span><i class="dot sold"></i>Sold</span><span><i class="dot reserved"></i>Reserved</span><span><i class="dot available"></i>Available</span></div>
+          </header>
+          <label class="search"><svg class="i"><use href="#i-search"/></svg>
+            <input id="sku-filter" type="search" placeholder="Search SKU or name" aria-label="Search SKU or name"></label>
+          <div class="scroll">
+            <table class="table">
+              <thead><tr><th>SKU</th><th class="w-bar">Stock</th><th class="num">Avail.</th></tr></thead>
+              <tbody id="stock-rows"></tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="card">
+          <header class="card-head"><div><h2>Orders</h2><p id="orders-placed">–</p></div></header>
+          <div id="status-bars" class="status-bars"></div>
+          <h3 class="section-label">Recent orders</h3>
+          <div class="scroll">
+            <table class="table clickable"><tbody id="order-rows"></tbody></table>
+          </div>
+        </article>
+      </div>
     </section>
 
-    <section class="grid">
-      <article class="panel">
-        <header class="panel-head">
-          <h2>Stock by SKU</h2>
-          <div class="legend" aria-label="Legend">
-            <span><i class="swatch s-sold"></i>Sold</span>
-            <span><i class="swatch s-reserved"></i>Reserved</span>
-            <span><i class="swatch s-available"></i>Available</span>
-          </div>
-        </header>
-        <input id="sku-filter" class="input" type="search" placeholder="Filter SKUs…" aria-label="Filter SKUs">
-        <div class="table-wrap">
-          <table class="stock">
-            <thead><tr><th>SKU</th><th class="bar-col">Units</th><th class="num">Avail</th><th class="num">Res</th><th class="num">Sold</th></tr></thead>
-            <tbody id="stock-rows"></tbody>
-          </table>
-        </div>
-      </article>
+    <!-- ============================================================ Shop -->
+    <section class="page" data-page="shop" hidden>
+      <div class="page-head"><h1>Shop</h1><p>Buy the way a customer would. Every request carries an idempotency key.</p></div>
+      <div class="grid-2">
+        <article class="card">
+          <header class="card-head"><div><h2>Cart</h2><p>Up to 4 lines, shipped to a point on the 1000 × 1000 km map</p></div></header>
+          <form id="shop-form" class="form">
+            <div id="shop-lines" class="lines"></div>
+            <button type="button" class="link" data-add-line="shop-lines">+ add line</button>
+            <div class="row-3">
+              <label>Ship to x (km)<input class="input" name="x" type="number" value="300" min="0" max="1000"></label>
+              <label>Ship to y (km)<input class="input" name="y" type="number" value="300" min="0" max="1000"></label>
+              <label id="outcome-field">Payment
+                <select class="input" name="outcome">
+                  <option value="charge">Approve</option>
+                  <option value="decline">Decline</option>
+                  <option value="timeout">Time out</option>
+                  <option value="">Random (mock rates)</option>
+                </select>
+              </label>
+            </div>
+            <div class="row-3 buttons">
+              <button type="submit" class="btn primary">Buy now</button>
+              <button type="button" class="btn" id="reserve">Reserve only</button>
+              <button type="button" class="btn" id="resend" disabled>Resend same key</button>
+            </div>
+          </form>
+          <div id="hold" class="hold" hidden></div>
+        </article>
 
-      <article class="panel">
-        <header class="panel-head"><h2>Orders</h2><span class="muted small">click an order to inspect it</span></header>
-        <div id="status-bars" class="status-bars"></div>
-        <div class="table-wrap short">
-          <table class="orders">
-            <thead><tr><th>Order</th><th>Status</th><th class="num">Amount</th><th class="num">Ships</th><th>Last touched by</th></tr></thead>
-            <tbody id="order-rows"></tbody>
-          </table>
-        </div>
-      </article>
-
-      <article class="panel">
-        <header class="panel-head"><h2>Place an order</h2><span class="muted small">one-step checkout</span></header>
-        <form id="order-form" class="form">
-          <div id="lines"></div>
-          <button type="button" id="add-line" class="link">+ add line</button>
-          <div class="row">
-            <label>Ship to x (km)<input class="input" name="x" type="number" value="300" min="0" max="1000"></label>
-            <label>Ship to y (km)<input class="input" name="y" type="number" value="300" min="0" max="1000"></label>
-            <label id="outcome-field">Payment
-              <select class="input" name="outcome">
-                <option value="">Random (mock rates)</option>
-                <option value="charge">Approve</option>
-                <option value="decline">Decline</option>
-                <option value="timeout">Time out</option>
-              </select>
-            </label>
+        <article class="card">
+          <header class="card-head"><div><h2>Response</h2><p>Exactly what the API answered, and which replica answered it</p></div></header>
+          <div id="result" class="result" aria-live="polite">
+            <p class="empty">Nothing sent yet. Buy something, then press <b>Resend same key</b>: you get
+              the same answer back, not a second order.</p>
           </div>
-          <div class="row buttons">
-            <button type="submit" class="primary">Reserve &amp; check out</button>
-            <button type="button" id="resend" class="secondary" disabled>Resend same key</button>
-          </div>
-        </form>
-        <div id="result" class="result" aria-live="polite"></div>
-        <h3 class="sub">Your requests</h3>
-        <ul id="sent" class="sent"><li class="muted">Nothing sent yet. Try "Resend same key":
-          you get the same order back, not a new one.</li></ul>
-      </article>
-
-      <article class="panel">
-        <header class="panel-head"><h2>Why these nodes?</h2><span id="explain-order" class="muted small mono">no order selected</span></header>
-        <div id="explain" class="explain"><p class="muted">Place an order or pick one from the list.</p></div>
-        <h3 class="sub">Saga timeline</h3>
-        <ol id="timeline" class="timeline"></ol>
-      </article>
+          <h3 class="section-label">Your requests</h3>
+          <ul id="sent" class="log"></ul>
+        </article>
+      </div>
     </section>
 
-    <section class="grid">
-      <article class="panel checks-panel">
-        <header class="panel-head"><h2>Invariants</h2><span class="muted small">re-checked every 2 s on the live database</span></header>
-        <ul id="checks" class="checks"></ul>
-      </article>
-
-      <article class="panel checks-panel">
-        <header class="panel-head"><h2>Failover &amp; recovery</h2><span class="muted small">kill a replica and watch this</span></header>
-        <div class="mini-kpis">
-          <div><b id="rec-rescued">0</b><span>orders rescued by the other replica</span></div>
-          <div><b id="rec-expired">0</b><span>abandoned holds released</span></div>
-          <div><b id="rec-reconciled">0</b><span>unknown payments settled</span></div>
-          <div id="rec-stuck-tile"><b id="rec-stuck">0</b><span>payments needing manual review</span></div>
+    <!-- ============================================================ Orders -->
+    <section class="page" data-page="orders" hidden>
+      <div class="page-head row-between">
+        <div><h1>Order detail</h1><p>Who did each step, and why the order ships from where it does</p></div>
+        <select id="order-picker" class="input picker" aria-label="Pick an order"></select>
+      </div>
+      <div id="order-empty" class="card empty-card">Pick an order above, or place one in <a href="#shop">Shop</a>.</div>
+      <div id="order-view" hidden>
+        <div id="unknown-banner" class="banner" hidden>Checking with the payment provider… this page updates by itself.</div>
+        <div id="order-summary" class="kpis"></div>
+        <div class="grid-2">
+          <article class="card">
+            <header class="card-head"><div><h2>Saga timeline</h2><p>Every status change, and the replica that made it</p></div></header>
+            <ol id="timeline" class="timeline"></ol>
+          </article>
+          <article class="card">
+            <header class="card-head"><div><h2>Why these nodes?</h2><p>Fewest shipments first, then shortest distance</p></div></header>
+            <div id="explain"></div>
+          </article>
         </div>
-        <ol id="takeovers" class="takeovers"></ol>
-      </article>
+      </div>
+    </section>
+
+    <!-- ============================================================ Allocation -->
+    <section class="page" data-page="allocation" hidden>
+      <div class="page-head"><h1>Allocation playground</h1><p>What would we pick right now, and what would greedy pick? Read-only: nothing is reserved.</p></div>
+      <div class="grid-2">
+        <article class="card">
+          <header class="card-head"><div><h2>Cart</h2><p>Change anything: the plan updates as you type</p></div></header>
+          <form id="alloc-form" class="form">
+            <div id="alloc-lines" class="lines"></div>
+            <button type="button" class="link" data-add-line="alloc-lines">+ add line</button>
+            <div class="row-2">
+              <label>Ship to x (km)<input class="input" name="x" type="number" value="500" min="0" max="1000"></label>
+              <label>Ship to y (km)<input class="input" name="y" type="number" value="500" min="0" max="1000"></label>
+            </div>
+          </form>
+        </article>
+        <article class="card">
+          <header class="card-head"><div><h2>Plan</h2><p>From <span class="mono">POST /allocation/preview</span></p></div></header>
+          <div id="alloc-result"><p class="empty">Add a line to see a plan.</p></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ============================================================ Reliability -->
+    <section class="page" data-page="reliability" hidden>
+      <div class="page-head"><h1>Reliability</h1><p>Two replicas, one source of truth: nothing is oversold, even mid-crash</p></div>
+      <div id="replica-cards" class="grid-2"></div>
+      <div class="grid-2">
+        <article class="card">
+          <header class="card-head"><div><h2>Invariants</h2><p>Re-checked every 2 s against the live database</p></div></header>
+          <ul id="checks" class="checks"></ul>
+        </article>
+        <article class="card">
+          <header class="card-head"><div><h2>Failover &amp; recovery</h2><p>Work one replica started and the other finished</p></div></header>
+          <div class="tiles">
+            <div class="tile"><svg class="i"><use href="#i-buoy"/></svg><b id="rec-rescued">0</b><span>Rescued by the other replica</span></div>
+            <div class="tile"><svg class="i"><use href="#i-clock"/></svg><b id="rec-expired">0</b><span>Abandoned holds released</span></div>
+            <div class="tile"><svg class="i"><use href="#i-card"/></svg><b id="rec-reconciled">0</b><span>Unknown payments settled</span></div>
+            <div class="tile" id="rec-stuck-tile"><svg class="i"><use href="#i-alert"/></svg><b id="rec-stuck">0</b><span>Payments needing manual review</span></div>
+          </div>
+          <h3 class="section-label">Recent takeovers</h3>
+          <ul id="takeovers" class="log"></ul>
+        </article>
+      </div>
     </section>
   </main>
 
-  <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
   <script src="/static/app.js"></script>
 </body>
 </html>

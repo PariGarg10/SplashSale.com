@@ -412,20 +412,29 @@ and skipped auto-formatting, so the code keeps its hand-written layout.
 
 ## 12. Dashboard
 
-`http://localhost:8080`: replica health (heartbeats), a live invariant badge, stock bars
-per SKU (sold / reserved / available), orders by status, an order form (with a
-"resend same key" button to show idempotency), the "why these nodes" panel, and the saga
-timeline showing **which replica did each step**.
+`http://localhost:8080` is a small control room with five tabs. The top bar always shows
+which replicas are up, a live "Invariants hold" badge, and **which replica served this
+view**. There is a light and a dark theme.
 
-The **Failover & recovery** panel (bottom right) answers "did a crash lose anything?":
+| Tab | What it shows | Why it matters |
+|---|---|---|
+| **Overview** | 4 KPI cards (available, reserved, sold, orders), stock bars per SKU with search and a HOT badge, orders by status, recent orders with the replica that handled each | the whole system on one screen |
+| **Shop** | a cart, "Buy now", "Reserve only" (a hold with a live countdown and "Pay now"), "Resend same key", and the exact API response | shows idempotency: the resend comes back **Identical** |
+| **Orders** | pick any order: status, amount, which replicas handled it, the saga timeline with a **handover** badge when the other replica finished it, and "why these nodes" (our plan vs greedy) | shows the saga and the allocator explaining itself |
+| **Allocation** | a read-only playground: change the cart or address and the plan updates as you type | shows the allocator without touching stock |
+| **Reliability** | replica cards with heartbeats, all 5 invariants with their rules, and the failover tiles | answers "did a crash lose anything?" |
+
+The **Failover & recovery** tiles:
 * **Rescued**: orders started by one replica and finished by another (found from the
   audit log: more than one replica name in an order's events),
-* **Expired**: holds the reaper gave back,
-* **Reconciled**: "payment unknown" orders that were later settled by asking the provider,
-* a list of the latest takeovers: order, from-status → to-status, *app1 → app2*.
+* **Abandoned holds released**: holds the reaper gave back,
+* **Unknown payments settled**: "payment unknown" orders later settled by asking the provider,
+* **Needing manual review**: stuck orders (turns amber),
+* a list of the latest takeovers: order, from-status → to-status, *app1 → app2*. Click one
+  to open its timeline.
 
 After `make crash-demo` you can watch the counter go up live. That turns "trust me, it
-recovers" into something the panel can see.
+recovers" into something you can see.
 
 Colours: three colours from a palette checked for colour-blind safety. Every status has
 an icon and a label, not colour alone.
