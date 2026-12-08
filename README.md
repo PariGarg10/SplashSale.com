@@ -135,6 +135,13 @@ even after the order has settled. To learn the outcome, poll `GET /orders/{id}` 
 `status` is final (`CONFIRMED`, `PAYMENT_DECLINED`, `PAYMENT_FAILED` or `REFUNDED`).
 Replays never trigger a second charge.
 
+**Keys are kept 24 hours** (`IDEMPOTENCY_RETENTION_H`). A cleanup loop on each replica
+deletes finished keys older than that, 1,000 at a time; keys still `IN_PROGRESS` are never
+deleted. The same key sent after 24 h counts as a new request. It still cannot create a
+second order, because the key is also UNIQUE on orders and holds: the handler finds the
+one it made before and answers with its current state. After 24 h a different body with
+an old key is no longer refused with 422.
+
 ## Layout
 
 ```

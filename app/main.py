@@ -64,7 +64,8 @@ class CheckoutIn(BaseModel):
 runner = SagaRunner(HttpPaymentGateway(settings.payment_url, settings.payment_timeout_s),
                     settings.replica_id, settings.lease_s)
 shop = Shop(runner, settings.reservation_ttl_s, settings.allow_payment_hint)
-workers = Workers(runner, settings.reaper_interval_s, settings.recovery_interval_s)
+workers = Workers(runner, settings.reaper_interval_s, settings.recovery_interval_s,
+                  key_retention_h=settings.key_retention_h)
 
 
 @asynccontextmanager

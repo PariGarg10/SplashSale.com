@@ -5,6 +5,8 @@ RESERVATIONS = Counter("holdfast_reservations_total", "Reservation attempts by o
 ORDERS = Counter("holdfast_orders_total", "Orders reaching a terminal state", ["status"])
 EXPIRED = Counter("holdfast_holds_expired_total", "Holds released by the expiry reaper")
 RECOVERED = Counter("holdfast_orders_recovered_total", "Orders resumed by the recovery worker")
+KEYS_DELETED = Counter("holdfast_idempotency_keys_deleted_total",
+                       "Finished idempotency keys deleted after the retention window")
 STOCK_RACES = Counter("holdfast_stock_races_total", "Plans retried because stock moved underneath")
 STUCK_UNKNOWN = Gauge("holdfast_stuck_unknown_orders",
                       "PAYMENT_UNKNOWN orders past 10 checks or 10 minutes (need a human)")

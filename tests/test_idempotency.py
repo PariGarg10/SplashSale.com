@@ -7,6 +7,8 @@ import pytest
 from app import db, faults, idempotency
 from app.errors import IdempotencyKeyReused, MissingIdempotencyKey
 from app.faults import SimulatedCrash
+from app.saga import SagaRunner
+from app.workers import Workers
 
 from .conftest import (
     FakeGateway,
@@ -122,3 +124,35 @@ def test_replayed_202_stays_202_and_the_order_has_the_final_status(make_shop):
     assert call(make_shop(gw), "k-202") == first
     final = db.fetch_one("SELECT status FROM orders WHERE id = %s", (first.body["order_id"],))
     assert final["status"] == "CONFIRMED"
+
+
+def test_cleanup_deletes_only_old_finished_keys(clean):
+    """DONE keys past 24 h go; fresh ones and IN_PROGRESS ones (whatever their age) stay."""
+    def add(key, state, hours_old):
+        db.fetch_one(
+            """INSERT INTO idempotency_keys (scope, key, request_hash, state, created_at)
+               VALUES ('checkout', %s, 'h', %s, now() - make_interval(hours => %s)) RETURNING key""",
+            (key, state, hours_old))
+    add("old-done", "DONE", 25)
+    add("fresh-done", "DONE", 1)
+    add("old-running", "IN_PROGRESS", 25)
+    for i in range(2500):                     # more than one batch
+        add(f"bulk-{i}", "DONE", 30)
+
+    deleted = Workers(SagaRunner(FakeGateway(), "app1", 15), 1, 1, key_retention_h=24).cleanup_once()
+
+    left = {r["key"] for r in db.fetch_all("SELECT key FROM idempotency_keys")}
+    assert deleted == 2501
+    assert left == {"fresh-done", "old-running"}
+
+
+def test_retry_after_cleanup_still_finds_the_same_order(shop):
+    """Once its stored answer is deleted, a late retry runs the handler again. The handler
+    finds the order the key already made (the key is UNIQUE on orders), so no second order."""
+    first = call(shop, "late")
+    db.fetch_all("DELETE FROM idempotency_keys RETURNING key")
+
+    again = call(shop, "late", owner="app2/t")
+
+    assert again.body["order_id"] == first.body["order_id"]
+    assert order_count() == 1

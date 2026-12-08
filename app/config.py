@@ -26,6 +26,7 @@ class Settings:
     run_workers: bool
     allow_payment_hint: bool
     db_pool_size: int
+    key_retention_h: float
 
 
 def load() -> Settings:
@@ -41,6 +42,7 @@ def load() -> Settings:
         run_workers=_get("RUN_WORKERS", True, bool),
         allow_payment_hint=_get("ALLOW_PAYMENT_HINT", False, bool),
         db_pool_size=_get("DB_POOL_SIZE", 20, int),
+        key_retention_h=_get("IDEMPOTENCY_RETENTION_H", 24, float),
     )
 
 

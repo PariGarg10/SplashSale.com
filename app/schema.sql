@@ -114,6 +114,8 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (scope, key)
 );
+-- For the cleanup worker: finished keys, oldest first.
+CREATE INDEX IF NOT EXISTS idempotency_keys_done ON idempotency_keys (created_at) WHERE state = 'DONE';
 
 CREATE TABLE IF NOT EXISTS replicas (
     id         TEXT PRIMARY KEY,
