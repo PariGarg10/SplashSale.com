@@ -437,7 +437,7 @@ async function preview() {
   $("alloc-result").dataset.ready = "yes";
   $("alloc-result").innerHTML = res.ok
     ? explainHtml(json)
-    : `<p class="empty">${res.status === 409 ? "Not enough stock anywhere to cover this cart." : "Check the cart: quantities 1–20, map 0–1000 km."}</p>`;
+    : `<p class="empty">${res.status === 409 ? "Not enough stock anywhere to cover this cart." : "Check the cart: quantities 1–20, map −10,000 to 10,000 km."}</p>`;
 }
 $("alloc-form").addEventListener("input", () => {
   clearTimeout(previewTimer);

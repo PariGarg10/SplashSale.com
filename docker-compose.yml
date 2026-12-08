@@ -94,7 +94,7 @@ services:
       APP2_URL: http://app2:8000
       DATABASE_URL: postgresql://holdfast:holdfast@db:5432/holdfast
       PAYMENT_URL: http://payments:9000
-    volumes: ["./harness/out:/srv/harness/out"]
+    volumes: ["./harness/out:/srv/harness/out", "./harness/data:/srv/harness/data"]
 
   tests:
     image: holdfast-tests

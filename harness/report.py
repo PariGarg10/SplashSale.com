@@ -92,7 +92,8 @@ def main():
          r["chaos"] and check_r and check_r["ok"] and check_r["reserved"] == 0,
          r["chaos"] and check_r and f'kill -9 {r["chaos"]["victim"]} at {r["chaos"]["killed_at"]}; '
                                     f'reserved now {check_r["reserved"]}; '
-                                    f'{load_r["gave_up"] if load_r else "?"} requests lost'),
+                                    f'{load_r["gave_up"] if load_r else "?"} requests lost; '
+                                    f'data: {r["chaos"].get("data", "random, seed 2027")}'),
         ("Split-shipment rate strictly below the greedy baseline",
          alloc_r and alloc_r["ok"],
          alloc_r and "; ".join(

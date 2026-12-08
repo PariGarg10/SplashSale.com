@@ -1,4 +1,7 @@
-"""Flash-sale load: many concurrent checkouts across the 50 SKUs, through the load balancer.
+"""Flash-sale load: many concurrent checkouts across every sale SKU, through the load balancer.
+
+It reads the SKUs and the map from the database, so it works on any data generate.py
+loaded (random or your own CSVs). Hot SKUs (split into buckets) get 8x the demand.
 
 Behaves like a careful client: if a request fails in transit (a replica was killed, the
 connection dropped, 502/503/504), it retries with the SAME idempotency key. Some carts are
@@ -17,16 +20,29 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
-from common import OUT, banner, client, percentile, save_result, write_jsonl
+from common import OUT, banner, client, connect, percentile, save_result, write_jsonl
 
 RETRYABLE = {500, 502, 503, 504}
 
 
-def make_cart(rng: random.Random) -> list[dict]:
-    # Hot SKUs (01-05) get far more demand, like a real flash sale.
-    weights = [8 if i <= 5 else 1 for i in range(1, 51)]
-    skus = set(rng.choices([f"SKU-{i:02}" for i in range(1, 51)], weights, k=rng.choice([1, 1, 2, 3])))
-    return [{"sku": s, "qty": rng.choice([1, 1, 1, 2])} for s in sorted(skus)]
+def catalogue():
+    """Sale SKUs (hot ones weighted 8x, like a real flash sale) and the map's corners."""
+    with connect() as conn:
+        rows = conn.execute("""
+            SELECT sku, MAX(bucket) > 0 AS hot FROM stock
+            WHERE sku NOT LIKE 'EX-%%' GROUP BY sku ORDER BY sku""").fetchall()
+        box = conn.execute("""
+            SELECT MIN(x_km) AS x0, MAX(x_km) AS x1, MIN(y_km) AS y0, MAX(y_km) AS y1
+            FROM nodes WHERE id NOT LIKE 'EX-%%'""").fetchone()
+    if not rows:
+        raise SystemExit("no stock loaded: run generate.py first")
+    return ([r["sku"] for r in rows], [8 if r["hot"] else 1 for r in rows],
+            (box["x0"], box["x1"], box["y0"], box["y1"]))
+
+
+def make_cart(rng: random.Random, skus: list[str], weights: list[int]) -> list[dict]:
+    picked = set(rng.choices(skus, weights, k=rng.choice([1, 1, 2, 3])))
+    return [{"sku": s, "qty": rng.choice([1, 1, 1, 2])} for s in sorted(picked)]
 
 
 def send(http: httpx.Client, path: str, key: str, body: dict, attempts: int = 8):
@@ -51,12 +67,13 @@ def main():
     parser.add_argument("--seed", type=int, default=7)
     args = parser.parse_args()
 
+    skus, weights, (x0, x1, y0, y1) = catalogue()
     rng = random.Random(args.seed)
     jobs = []
     for _ in range(args.checkouts):
         abandoned = rng.random() < args.abandon
-        body = {"lines": make_cart(rng),
-                "ship_to": {"x_km": rng.randint(0, 1000), "y_km": rng.randint(0, 1000)}}
+        body = {"lines": make_cart(rng, skus, weights),
+                "ship_to": {"x_km": round(rng.uniform(x0, x1)), "y_km": round(rng.uniform(y0, y1))}}
         jobs.append(("/reservations" if abandoned else "/checkout", f"load-{uuid.uuid4()}", body))
 
     results, latencies, lock = [], [], threading.Lock()
@@ -72,7 +89,8 @@ def main():
             results.append({"path": path, "key": key, "body": body, "status": status,
                             "response": resp, "tries": tries, "served_by": served_by})
 
-    banner(f"load: {args.checkouts} requests, concurrency {args.concurrency}")
+    banner(f"load: {args.checkouts} requests over {len(skus)} SKUs "
+           f"({weights.count(8)} hot), concurrency {args.concurrency}")
     t0 = time.perf_counter()
     with ThreadPoolExecutor(args.concurrency) as pool:
         list(pool.map(run, jobs))

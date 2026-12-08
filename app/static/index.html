@@ -97,13 +97,13 @@
       <div class="page-head"><h1>Shop</h1><p>Buy the way a customer would. Every request carries an idempotency key.</p></div>
       <div class="grid-2">
         <article class="card">
-          <header class="card-head"><div><h2>Cart</h2><p>Up to 4 lines, shipped to a point on the 1000 × 1000 km map</p></div></header>
+          <header class="card-head"><div><h2>Cart</h2><p>Up to 4 lines, shipped to a point on the map (in km)</p></div></header>
           <form id="shop-form" class="form">
             <div id="shop-lines" class="lines"></div>
             <button type="button" class="link" data-add-line="shop-lines">+ add line</button>
             <div class="row-3">
-              <label>Ship to x (km)<input class="input" name="x" type="number" value="300" min="0" max="1000"></label>
-              <label>Ship to y (km)<input class="input" name="y" type="number" value="300" min="0" max="1000"></label>
+              <label>Ship to x (km)<input class="input" name="x" type="number" value="300" min="-10000" max="10000"></label>
+              <label>Ship to y (km)<input class="input" name="y" type="number" value="300" min="-10000" max="10000"></label>
               <label id="outcome-field">Payment
                 <select class="input" name="outcome">
                   <option value="charge">Approve</option>
@@ -167,8 +167,8 @@
             <div id="alloc-lines" class="lines"></div>
             <button type="button" class="link" data-add-line="alloc-lines">+ add line</button>
             <div class="row-2">
-              <label>Ship to x (km)<input class="input" name="x" type="number" value="500" min="0" max="1000"></label>
-              <label>Ship to y (km)<input class="input" name="y" type="number" value="500" min="0" max="1000"></label>
+              <label>Ship to x (km)<input class="input" name="x" type="number" value="500" min="-10000" max="10000"></label>
+              <label>Ship to y (km)<input class="input" name="y" type="number" value="500" min="-10000" max="10000"></label>
             </div>
           </form>
         </article>

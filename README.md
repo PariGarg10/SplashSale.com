@@ -50,7 +50,7 @@ make report       # tests + scenarios + chaos run + benchmarks -> harness/out/re
 Or one at a time:
 
 ```bash
-make test         # 56 automated tests against a real Postgres (in Docker)
+make test         # 68 automated tests against a real Postgres (in Docker)
 make scenarios    # the 7 worked examples from the problem, live, PASS/FAIL each
 make crash-demo   # kill app1 right after payment; app2 finishes the order
 make chaos        # Definition of Done: 5,000 checkouts + kill -9 + replay + invariants
@@ -69,6 +69,28 @@ order, and every `202` resolved in the end.
 Without `make`, each target is a plain command, for example
 `docker compose run --rm harness python scenarios.py` or `harness/chaos.sh 5000 app1`.
 
+### Test it on new data
+
+The default data is random but fixed (seed 2027). You can run the same crash test on
+data the code has never seen:
+
+```bash
+DATA_SEED=999 LOAD_SEED=42 bash harness/chaos.sh     # different random stock, stores, prices and carts
+DATA_DIR=data/sample bash harness/chaos.sh           # your own CSVs (path inside harness/)
+make chaos DATA_DIR=data/sample                      # same, with make
+make export-data                                     # default data as CSVs in harness/data/mine, to edit
+docker compose run --rm harness python alloc_bench.py --from data/sample   # allocation vs greedy on it
+```
+
+Your data is three CSV files: `nodes.csv` (`id,kind,x_km,y_km`), `skus.csv`
+(`id,name,price_minor`) and `stock.csv` (`sku,node_id,on_hand,safety,buckets`; more than
+1 bucket marks a hot SKU). The loader stops with the file and line number if something is
+wrong (unknown node, negative stock, duplicate id...). The format and a ready-made
+example, `harness/data/sample/` (3 distribution centres, 24 stores, 18 electronics SKUs),
+are in [`harness/data/README.md`](harness/data/README.md). The load test reads SKUs and
+the map from the database, so it adapts to whatever you load. On the sample: 13/13
+invariants PASS, 277 of ~284 units sold, reserved 0; allocation splits 94.7% → 58.3%.
+
 ### Results on my machine (from `make report`)
 
 The full report is committed: [`harness/out/report.html`](harness/out/report.html)
@@ -76,13 +98,13 @@ The full report is committed: [`harness/out/report.html`](harness/out/report.htm
 
 | check | result |
 |---|---|
-| automated tests | 55 passed, 1 skipped (a declined order never reaches allocation) |
+| automated tests | 67 passed, 1 skipped (a declined order never reaches allocation) |
 | worked examples | 7/7 PASS; crash demo: `PAID` by app1 → `CONFIRMED` by app2 |
-| 5,000 checkouts, app1 killed at 8 s | 0 gave up; 4 requests retried with the same key (502s while app1 was down); app1 served 1,228, app2 3,772 |
-| replay 500 keys | 500/500 identical, orders 806 → 806 |
-| invariants after holds expire | 13/13 PASS (incl. 5 client-view checks), reserved = 0, revenue 8,396,359 = captured 8,396,359 |
+| 5,000 checkouts, app1 killed at 8 s | 0 gave up; 2 requests retried with the same key (502s while app1 was down); app1 served 1,040, app2 3,960 |
+| replay 500 keys | 500/500 identical, orders 817 → 817 |
+| invariants after holds expire | 13/13 PASS (incl. 5 client-view checks), reserved = 0, revenue 8,393,361 = captured 8,393,361 |
 | allocation split rate (greedy → ours) | 96.1% → 58.8% realistic; 99.2% → 0.0% trap carts |
-| hot SKU, 64 buyers, 8 buckets | 3.2–4.3× throughput across runs (3.56× in this run; cloud-like 3 ms commit), 2.5× raw |
+| hot SKU, 64 buyers, 8 buckets | 3.2–4.3× throughput across runs (3.37× in this run; cloud-like 3 ms commit), 2.5× raw |
 
 ## API
 
@@ -113,7 +135,8 @@ Replays never trigger a second charge.
 ```
 app/        the service (see DESIGN.md §2 for what each module does)
 mockpay/    mock payment provider: 15% decline, 5% timeout (half of those still charge)
-harness/    data generator, load, chaos, replay, invariant checker, benchmarks, scenarios
+harness/    data generator (random or your CSVs in harness/data/), load, chaos, replay,
+            invariant checker, benchmarks, scenarios
 tests/      pytest: allocation (incl. property test vs brute force), races, saga, recovery, chaos
 docs/       DESIGN.md, DEFENCE.md, DECISIONS.md
 ```

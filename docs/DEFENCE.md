@@ -341,7 +341,7 @@ the chaos run: **500/500 replays identical, orders 813 → 813**.
 
 ## 10. Tests (aimed at risk, not happy paths)
 
-56 tests (`tests/`), all against a **real Postgres**, because locks and constraints
+68 tests (`tests/`), all against a **real Postgres**, because locks and constraints
 don't exist in a fake.
 
 | file | what it tries to break |
@@ -352,6 +352,7 @@ don't exist in a fake.
 | `test_idempotency.py` | replay, concurrent duplicates, body mismatch, missing key, takeover after crash, **two replicas retrying a dead owner's key at every crash point**, replayed 202 |
 | `test_recovery.py` | crash at 3 points × 3 payment outcomes; audit log shows who finished; the dashboard counts the rescued order |
 | `test_chaos.py` | 5 seeds × 160 random buyers on 2 replicas with random crashes, then: stock balances, nothing left reserved, **money adds up exactly** |
+| `test_test_data.py` | the CSV loader: the sample loads, export → load gives back the same data, and 10 kinds of broken file are each rejected with the right message |
 
 The `FakeGateway` in tests behaves like a real provider (idempotent by key, can be
 "unreachable").
@@ -362,15 +363,47 @@ The `FakeGateway` in tests behaves like a real provider (idempotent by key, can 
 
 | script | job |
 |---|---|
-| `generate.py` | 5 warehouses, 200 stores, 50 SKUs, ~1,200 sellable units; same seed, same data |
-| `load.py` | 5,000 checkouts at 150 concurrency; retries with the **same key** on dropped connections |
-| `chaos.sh` | reset, load, `kill -9 app1` at 8 s, restart, replay, wait, check |
+| `generate.py` | 5 warehouses, 200 stores, 50 SKUs, ~1,200 sellable units; same seed, same data. Or `--from DIR` loads your own CSVs; `--export DIR` writes the data out as CSVs |
+| `load.py` | 5,000 checkouts at 150 concurrency; retries with the **same key** on dropped connections. Reads the SKUs and map from the database, so it works on any data |
+| `chaos.sh` | reset, load, `kill -9 app1` at 8 s, restart, replay, wait, check. `DATA_DIR=` / `DATA_SEED=` / `LOAD_SEED=` switch the data |
 | `replay.py` | resend 500 random keys; responses must be identical, order count must not grow |
 | `check.py` | invariants **written separately from the app** (a checker that reuses the app's queries would share its bugs) + money vs the provider's ledger |
 | `scenarios.py` | the 7 worked examples, live |
 | `crash_demo.sh` | the crash worked example, live |
 | `alloc_bench.py`, `hot_sku_bench.py` | the numbers in sections 5 and 7 |
 | `report.sh` + `report.py` | runs all of the above and writes one HTML report (see below) |
+
+### Testing on data I have never seen
+
+A test that only passes on one dataset proves less than it looks. So the whole crash test
+can run on **new data** with one command:
+
+* **New random data:** `DATA_SEED=999 LOAD_SEED=42 bash harness/chaos.sh`. Different stock
+  levels, store positions, prices and carts.
+* **Your own data:** three CSV files (`nodes.csv`, `skus.csv`, `stock.csv`) in a folder
+  under `harness/data/`, then `DATA_DIR=data/mine bash harness/chaos.sh`. Format in
+  `harness/data/README.md`. `make export-data` writes the default data as CSVs to start
+  from.
+
+What had to change to make this work:
+1. `generate.py --from DIR` reads the CSVs and **checks them first**: unknown node or
+   SKU, negative or non-numeric stock, duplicate ids, a point off the map, an `EX-` id
+   (kept for the worked examples). It stops with the file and line number, so a typo
+   never turns into a confusing failure later.
+2. `load.py` used to assume `SKU-01..SKU-50`. Now it asks the database which SKUs exist
+   (hot = split into buckets, gets 8× demand) and where the nodes are (shoppers anywhere
+   in that box).
+3. `alloc_bench.py --from DIR` runs the allocation benchmark on it. It tells warehouses
+   and stores apart by `kind`, not by name.
+4. The proof report shows which data the chaos run used.
+
+Tried on a ready-made sample that looks nothing like the default (`harness/data/sample/`:
+3 distribution centres and 24 stores on a 600 × 400 km map, 18 electronics SKUs, 3 hot):
+**13/13 PASS**, reserved 0, 277 of ~284 units sold, revenue = captured. Allocation split
+rate 94.7% → 58.3% (realistic), 90.8% → 0% (traps). With seed 999: 13/13 PASS too.
+
+If they ask "would it work on our data?": "Give me three CSVs and it runs the same
+crash test on them in one command."
 
 ### Checking what clients were told (not only the database)
 
@@ -502,6 +535,11 @@ and answer 502 before marking it down. The client retries with the **same idempo
 key**, so a retry can never create a second order or a second charge. The checker proves
 it: no request was lost, and every answer matches the database.
 
+**Q: How do I know it doesn't only work on your demo data?**
+A: Run it on other data: `DATA_SEED=999 bash harness/chaos.sh` for new random data, or
+your own CSVs with `DATA_DIR=...`. Same 13 checks, and they passed on both. The loader
+checks the CSVs first and points at the bad line.
+
 **Q: What would break first at 10× load?**
 A: The single Postgres primary (connections and WAL writes). Next steps: PgBouncer, more
 buckets for hot SKUs, and moving the dashboard queries to a read replica.
@@ -514,4 +552,5 @@ buckets for hot SKUs, and moving the dashboard queries to a read replica.
 * 5,000 checkouts, kill -9 mid-run: **0 lost**, 500/500 replays identical
 * allocation split rate **96% → 59%** (realistic), **99% → 0%** (traps), p95 < 0.5 ms
 * hot SKU: **3.2–4.3×** throughput with 8 buckets (cloud-like disk; varies run to run)
+* new data: sample CSVs (18 SKUs, 27 nodes) and seed 999 both **13/13 PASS**
 * lease 15 s · hold 5 min · reaper every 1 s · recovery every 2 s · payment timeout 1.5 s

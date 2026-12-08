@@ -1,7 +1,7 @@
 # Shortcuts. Everything also works with plain docker compose commands (see README).
 TOOL = docker compose run --rm -T harness
 
-.PHONY: up down test scenarios crash-demo chaos load replay check bench-alloc bench-hot report lint logs
+.PHONY: up down test scenarios crash-demo chaos export-data load replay check bench-alloc bench-hot report lint logs
 
 up:            ## start the whole stack (dashboard on http://localhost:8080)
 	docker compose up -d --build
@@ -20,7 +20,11 @@ crash-demo:    ## kill app1 mid-saga and watch app2 finish the order
 	harness/crash_demo.sh
 
 chaos:         ## Definition-of-Done run: 5,000 checkouts + kill -9 + replay + invariants
-	harness/chaos.sh 5000 app1
+	DATA_DIR=$(DATA_DIR) DATA_SEED=$(DATA_SEED) LOAD_SEED=$(LOAD_SEED) harness/chaos.sh 5000 app1
+
+# New data: make chaos DATA_DIR=data/sample   |   make chaos DATA_SEED=999 LOAD_SEED=42
+export-data:   ## write the random data as editable CSVs to harness/data/mine
+	$(TOOL) python generate.py --seed $(or $(DATA_SEED),2027) --export data/mine
 
 load:
 	$(TOOL) python load.py --checkouts 5000 --concurrency 150
