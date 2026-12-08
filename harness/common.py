@@ -11,7 +11,7 @@ from psycopg.rows import dict_row
 
 API_URL = os.getenv("API_URL", "http://localhost:8080")
 PAYMENT_URL = os.getenv("PAYMENT_URL", "http://localhost:9000")
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://holdfast:holdfast@localhost:5433/holdfast")
+DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://splashsale:splashsale@localhost:5433/splashsale")
 OUT = Path(__file__).parent / "out"
 SCHEMA = Path(__file__).parent.parent / "app" / "schema.sql"
 

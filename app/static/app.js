@@ -1,4 +1,4 @@
-// Holdfast control room. Plain JS, no framework, no build step.
+// SplashSale.com control room. Plain JS, no framework, no build step.
 // One loop polls /api/dashboard every 2 s; each page renders from that data.
 "use strict";
 

@@ -13,7 +13,7 @@ from app.payments import CHARGED, DECLINED, UNKNOWN
 from app.saga import SagaRunner
 from app.workers import Workers
 
-TEST_DB = os.getenv("TEST_DATABASE_URL", "postgresql://postgres@localhost:5433/holdfast_test")
+TEST_DB = os.getenv("TEST_DATABASE_URL", "postgresql://postgres@localhost:5433/splashsale_test")
 
 
 class FakeGateway:

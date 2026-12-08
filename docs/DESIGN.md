@@ -1,4 +1,4 @@
-# Holdfast: design
+# SplashSale.com: design
 
 Problem P1: omnichannel inventory reservation and allocation.
 

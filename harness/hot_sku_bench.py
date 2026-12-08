@@ -25,7 +25,7 @@ from common import DATABASE_URL, SCHEMA, banner, percentile, save_result
 
 from app import db, reservations
 
-BENCH_DB = "holdfast_bench"
+BENCH_DB = "splashsale_bench"
 
 
 def bench_url() -> str:

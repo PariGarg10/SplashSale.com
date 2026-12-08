@@ -14,7 +14,7 @@ import os
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
-SEED = os.getenv("MOCKPAY_SEED", "holdfast")
+SEED = os.getenv("MOCKPAY_SEED", "splashsale")
 DECLINE_RATE = float(os.getenv("DECLINE_RATE", "0.15"))
 TIMEOUT_RATE = float(os.getenv("TIMEOUT_RATE", "0.05"))
 TIMEOUT_SLEEP_S = float(os.getenv("TIMEOUT_SLEEP_S", "4"))

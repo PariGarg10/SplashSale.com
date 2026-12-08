@@ -8,7 +8,7 @@ Read this before the panel interview. Each section says **what** I did, **why**,
 ## 1. The project in 30 seconds
 
 A shop runs a flash sale. Thousands of people try to buy the same few items at once.
-Holdfast:
+SplashSale.com:
 
 1. **holds** a shopper's items for 5 minutes (a "reservation"),
 2. **charges** their card,
@@ -95,7 +95,7 @@ past it. So after the last try we read stock again: if **no** plan covers the ca
 a real **409 OUT_OF_STOCK**. If one does, the answer is **503 BUSY** with `Retry-After: 1`,
 and it is **not** saved against the key, so a retry with the same key runs again (the load
 test, the dashboard and any sensible client retry 503 with the same key). Metric:
-`holdfast_busy_total`. Test: 60 buyers on 2 replicas fight over a warehouse's 20 units
+`splashsale_busy_total`. Test: 60 buyers on 2 replicas fight over a warehouse's 20 units
 while a store has 500: all 60 get their unit, none sees a 409.
 
 **No deadlocks:** a deadlock is when A waits for B and B waits for A. I prevent it by
@@ -300,7 +300,7 @@ stock is allocated. An unknown authorisation just lapses, so no money moves by m
 This is listed under Known limits in the README.
 
 **Stuck orders get a human.** If an order is still `PAYMENT_UNKNOWN` after **10 checks or
-10 minutes**, we write one "needs manual review" event, the `holdfast_stuck_unknown_orders`
+10 minutes**, we write one "needs manual review" event, the `splashsale_stuck_unknown_orders`
 gauge goes up (so an alert can fire), and the dashboard tile turns amber. The order
 **keeps retrying**: flagging tells a person to look, it does not decide anything about
 the money.
@@ -594,6 +594,6 @@ buckets for hot SKUs, and moving the dashboard queries to a read replica.
 * 1,219 units sellable across 50 SKUs; 205 nodes; 8 buckets on 5 hot SKUs
 * 5,000 checkouts, kill -9 mid-run: **0 lost**, 500/500 replays identical
 * allocation split rate **96% → 59%** (realistic), **99% → 0%** (traps), p95 < 0.5 ms
-* hot SKU: **3.2–4.3×** throughput with 8 buckets (cloud-like disk; varies run to run)
+* hot SKU: **3.1–4.3×** throughput with 8 buckets (cloud-like disk; varies run to run)
 * new data: sample CSVs (18 SKUs, 27 nodes) and seed 999 both **13/13 PASS**
 * lease 15 s · hold 5 min · reaper every 1 s · recovery every 2 s · payment timeout 1.5 s

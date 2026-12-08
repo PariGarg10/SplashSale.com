@@ -167,7 +167,7 @@ def main():
 
 
 TEMPLATE = """<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>Holdfast · proof report</title>
+<html lang="en"><head><meta charset="utf-8"><title>SplashSale.com · proof report</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 :root {{ --bg:#f4f5f7; --surface:#fff; --border:#e3e6ea; --text:#191919; --text-2:#5f6670;
@@ -198,7 +198,7 @@ td {{ padding:8px 6px; border-top:1px solid var(--border); vertical-align:top; }
 .lvl {{ font-size:11px; font-weight:700; color:var(--text-2); white-space:nowrap; }}
 @media (max-width: 900px) {{ .tiles, .two {{ grid-template-columns:1fr 1fr; }} }}
 </style></head><body>
-<header><div><h1>Holdfast · proof report</h1><p>P1 omnichannel reservation &amp; allocation · generated {when}</p></div>
+<header><div><h1>SplashSale.com · proof report</h1><p>P1 omnichannel reservation &amp; allocation · generated {when}</p></div>
 <div>{overall}</div></header>
 <main>
 <div class="tiles">

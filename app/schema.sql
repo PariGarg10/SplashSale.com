@@ -1,4 +1,4 @@
--- Holdfast schema. Every statement is idempotent, so both replicas can run it on start-up
+-- SplashSale.com schema. Every statement is idempotent, so both replicas can run it on start-up
 -- (they take an advisory lock first, see db.apply_schema).
 
 CREATE TABLE IF NOT EXISTS nodes (

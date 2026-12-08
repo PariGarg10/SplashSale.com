@@ -1,6 +1,6 @@
-# Holdfast
+# SplashSale.com
 
-Holdfast is the reservation, checkout and allocation engine for problem **P1, omnichannel
+SplashSale.com is the reservation, checkout and allocation engine for problem **P1, omnichannel
 inventory reservation and allocation**. It holds a cart's units for 5 minutes, charges
 the card, and picks the fulfilment nodes that need the fewest shipments. It does this
 across two replicas without overselling, even when one replica is killed with `kill -9`
@@ -108,12 +108,12 @@ The full report is committed: [`harness/out/report.html`](harness/out/report.htm
 |---|---|
 | automated tests | 77 passed, 1 skipped (a declined order never reaches allocation) |
 | worked examples | 7/7 PASS; crash demo: `PAID` by app1 → `CONFIRMED` by app2 |
-| 5,000 checkouts, app1 killed at 8 s | 0 gave up; 62 requests retried with the same key (502/503 while app1 was down); app1 served 535, app2 4,465 |
-| replay 500 keys | 500/500 identical, orders 826 → 826 |
-| invariants after holds expire | 13/13 PASS (incl. 5 client-view checks), reserved = 0, revenue 8,409,357 = captured 8,409,357 |
+| 5,000 checkouts, app1 killed at 8 s | 0 gave up; 5 requests retried with the same key (502/503 while app1 was down); app1 served 1,327, app2 3,673 |
+| replay 500 keys | 500/500 identical, orders 812 → 812 |
+| invariants after holds expire | 13/13 PASS (incl. 5 client-view checks), reserved = 0, revenue 8,387,362 = captured 8,387,362 |
 | allocation split rate (greedy → ours) | 96.1% → 58.8% realistic; 99.2% → 0.0% trap carts |
 | allocation km per order (greedy → ours) | 597 → 579 realistic (3% less); 316 → 478 trap carts (**51% more**: one far parcel beats two near ones, see below) |
-| hot SKU, 64 buyers, 8 buckets | 3.2–4.3× throughput across runs (3.49× in this run; cloud-like 3 ms commit), 2.5× raw |
+| hot SKU, 64 buyers, 8 buckets | 3.1–4.3× throughput across runs (3.12× in this run; cloud-like 3 ms commit), 2.5× raw |
 
 ## API
 
@@ -184,7 +184,7 @@ docs/       DESIGN.md, DEFENCE.md, DECISIONS.md
 * A `PAYMENT_UNKNOWN` order keeps its stock until the provider answers. If the provider
   is down for hours, those units stay held (on purpose: we never release on a guess).
   After 10 checks or 10 minutes the order is flagged for manual review (dashboard tile,
-  `holdfast_stuck_unknown_orders` gauge, an audit event) and keeps retrying.
+  `splashsale_stuck_unknown_orders` gauge, an audit event) and keeps retrying.
 * **Parcels beat kilometres.** The allocator ranks fewest parcels first, so one extra
   parcel always costs more than any distance saved. On trap carts that means ~50% more km
   to send 1 parcel instead of 2. Why: each parcel has a fixed pick/pack/label and carrier

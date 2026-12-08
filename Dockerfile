@@ -6,8 +6,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 COPY mockpay ./mockpay
-RUN useradd --create-home holdfast
-USER holdfast
+RUN useradd --create-home splashsale
+USER splashsale
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
 
@@ -18,6 +18,6 @@ RUN pip install --no-cache-dir -r requirements-dev.txt
 COPY tests ./tests
 COPY harness ./harness
 COPY pytest.ini .
-RUN chown -R holdfast /srv
-USER holdfast
+RUN chown -R splashsale /srv
+USER splashsale
 CMD ["pytest"]

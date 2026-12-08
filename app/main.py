@@ -79,7 +79,7 @@ async def lifespan(_: FastAPI):
     db.close_pool()
 
 
-app = FastAPI(title="Holdfast", version="1.0", lifespan=lifespan)
+app = FastAPI(title="SplashSale.com", version="1.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
