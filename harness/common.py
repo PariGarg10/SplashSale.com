@@ -16,8 +16,17 @@ OUT = Path(__file__).parent / "out"
 SCHEMA = Path(__file__).parent.parent / "app" / "schema.sql"
 
 
-def connect():
-    return psycopg.connect(DATABASE_URL, autocommit=True, row_factory=dict_row)
+def connect(wait_s: float = 60):
+    """Connect, retrying while Postgres is still starting up (e.g. first run on a slow disk)."""
+    deadline = time.monotonic() + wait_s
+    while True:
+        try:
+            return psycopg.connect(DATABASE_URL, autocommit=True, row_factory=dict_row)
+        except psycopg.OperationalError:
+            if time.monotonic() > deadline:
+                raise
+            print("waiting for the database...")
+            time.sleep(2)
 
 
 def client(base=API_URL, timeout=30.0) -> httpx.Client:

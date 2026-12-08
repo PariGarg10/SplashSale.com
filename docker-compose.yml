@@ -33,7 +33,9 @@ services:
     command: ["postgres", "-c", "max_connections=200"]
     ports: ["${DB_PORT:-5433}:5432"]   # 5433 on your laptop, so a local Postgres on 5432 does not clash
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U holdfast -d holdfast"]
+      # Over TCP: during first-time setup Postgres runs a temporary server on the local
+      # socket only, which would otherwise look "ready" too early.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U holdfast -d holdfast"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -114,7 +116,7 @@ services:
       POSTGRES_PASSWORD: holdfast
       POSTGRES_DB: holdfast_test
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U holdfast -d holdfast_test"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U holdfast -d holdfast_test"]
       interval: 2s
       timeout: 3s
       retries: 30
