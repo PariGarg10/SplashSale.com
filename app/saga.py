@@ -163,5 +163,9 @@ class SagaRunner:
 
     def _park(self, order, owner, to, note) -> None:
         wait = backoff_s(order["attempts"])
-        db.run_in_tx(lambda cur: orders.transition(cur, order, owner, to, note,
-                                                   lease_s=self.lease_s, retry_in_s=wait))
+
+        def tx(cur):
+            orders.transition(cur, order, owner, to, note, lease_s=self.lease_s, retry_in_s=wait)
+            if to == "PAYMENT_UNKNOWN" and orders.flag_if_stuck(cur, order["id"], owner):
+                log.warning("order %s needs manual review: payment still unknown", order["id"])
+        db.run_in_tx(tx)

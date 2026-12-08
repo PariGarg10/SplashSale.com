@@ -112,6 +112,8 @@ function renderRecovery(rec) {
   $("rec-rescued").textContent = fmt.format(rec.rescued);
   $("rec-expired").textContent = fmt.format(rec.expired);
   $("rec-reconciled").textContent = fmt.format(rec.reconciled);
+  $("rec-stuck").textContent = fmt.format(rec.stuck);
+  $("rec-stuck-tile").classList.toggle("alert", rec.stuck > 0);
   $("takeovers").innerHTML = rec.recent.map((t) => `
     <li><span class="mono">${esc(t.order_id.slice(0, 8))}</span>
       <span>${esc(t.from_status)} → <b>${esc(t.to_status)}</b>:

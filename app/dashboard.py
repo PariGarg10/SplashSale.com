@@ -1,7 +1,7 @@
 """Read-only queries for the dashboard and the built-in invariant self-check."""
 from __future__ import annotations
 
-from . import db
+from . import db, orders
 
 INVARIANT_SQL = """
 WITH s AS (
@@ -59,7 +59,8 @@ def recovery() -> dict:
                 HAVING COUNT(DISTINCT split_part(replica, '/', 1)) > 1) x)::int AS rescued,
              (SELECT COUNT(*) FROM reservations WHERE status = 'EXPIRED')::int AS expired,
              (SELECT COUNT(DISTINCT order_id) FROM order_events
-              WHERE from_status = 'PAYMENT_UNKNOWN')::int AS reconciled""")
+              WHERE from_status = 'PAYMENT_UNKNOWN' AND to_status <> 'PAYMENT_UNKNOWN')::int
+                AS reconciled""")
     # One row per rescued order: its latest step, done by a replica that did not start it.
     recent = db.fetch_all(
         """WITH started AS (
@@ -70,9 +71,11 @@ def recovery() -> dict:
                     split_part(e.replica, '/', 1) AS by_replica, s.started_on
              FROM order_events e JOIN started s USING (order_id)
              WHERE split_part(e.replica, '/', 1) <> s.started_on
+               AND e.from_status IS DISTINCT FROM e.to_status   -- skip review flags
              ORDER BY e.order_id, e.id DESC)
            SELECT order_id, from_status, to_status, at, by_replica, started_on
            FROM taken ORDER BY id DESC LIMIT 4""")
+    counts["stuck"] = orders.count_stuck()
     return {**counts, "recent": [{**r, "order_id": str(r["order_id"]), "at": r["at"].isoformat()}
                                  for r in recent]}
 

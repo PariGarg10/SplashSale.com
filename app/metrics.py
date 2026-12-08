@@ -1,11 +1,13 @@
 """Prometheus metrics, exposed at GET /metrics."""
-from prometheus_client import Counter, Histogram
+from prometheus_client import Counter, Gauge, Histogram
 
 RESERVATIONS = Counter("holdfast_reservations_total", "Reservation attempts by outcome", ["outcome"])
 ORDERS = Counter("holdfast_orders_total", "Orders reaching a terminal state", ["status"])
 EXPIRED = Counter("holdfast_holds_expired_total", "Holds released by the expiry reaper")
 RECOVERED = Counter("holdfast_orders_recovered_total", "Orders resumed by the recovery worker")
 STOCK_RACES = Counter("holdfast_stock_races_total", "Plans retried because stock moved underneath")
+STUCK_UNKNOWN = Gauge("holdfast_stuck_unknown_orders",
+                      "PAYMENT_UNKNOWN orders past 10 checks or 10 minutes (need a human)")
 SHIPMENTS = Histogram("holdfast_shipments_per_order", "Shipments per planned order",
                       buckets=(1, 2, 3, 4, 5))
 LATENCY = Histogram("holdfast_request_seconds", "Request latency", ["route"],

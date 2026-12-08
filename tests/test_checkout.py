@@ -2,7 +2,7 @@
 import pytest
 from psycopg import errors
 
-from app import reservations
+from app import dashboard, metrics, orders, reservations
 from app.errors import ReservationExpired, ReservationUnavailable
 
 from .conftest import (
@@ -99,6 +99,44 @@ def test_unknown_stays_unknown_while_provider_is_unreachable(shop_with):
     order = _only_order()
     assert order["status"] == "PAYMENT_UNKNOWN" and order["attempts"] >= 2
     assert stock_of("A", "W1")["reserved"] == 3              # never released on a guess
+
+
+def _review_events():
+    from app import db
+    return db.fetch_all("SELECT note FROM order_events WHERE note LIKE 'needs manual review%'")
+
+
+def test_unknown_payment_is_flagged_for_review_after_10_checks(shop_with):
+    shop, gw = shop_with("timeout")
+    shop.checkout("k1", lines=[("A", 3)])
+    gw.reachable = False
+
+    recover_everything(gw, rounds=5)                      # 6 checks so far: not stuck yet
+    assert _review_events() == [] and orders.count_stuck() == 0
+
+    recover_everything(gw, rounds=8)                      # past 10 checks
+    order = _only_order()
+    assert order["status"] == "PAYMENT_UNKNOWN" and order["attempts"] >= orders.STUCK_ATTEMPTS
+    assert len(_review_events()) == 1                     # flagged once, not on every retry
+    assert metrics.STUCK_UNKNOWN._value.get() == 1        # what /metrics reports
+    assert dashboard.recovery()["stuck"] == 1
+    assert stock_of("A", "W1")["reserved"] == 3           # still never released on a guess
+
+    gw.reachable = True                                   # provider is back: it keeps retrying
+    recover_everything(gw)
+    assert _only_order()["status"] == "PAYMENT_FAILED"
+    assert orders.count_stuck() == 0 and stock_of("A", "W1")["reserved"] == 0
+
+
+def test_unknown_payment_is_flagged_after_10_minutes(shop_with):
+    from app import db
+    shop, gw = shop_with("timeout")
+    shop.checkout("k1", lines=[("A", 1)])
+    gw.reachable = False
+    db.fetch_one("UPDATE orders SET created_at = now() - interval '11 minutes' RETURNING id")
+
+    recover_everything(gw, rounds=1)                      # only 2 checks, but 11 minutes old
+    assert len(_review_events()) == 1 and orders.count_stuck() == 1
 
 
 def test_allocation_failure_after_payment_refunds_and_releases(shop_with, monkeypatch):

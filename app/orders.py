@@ -15,6 +15,15 @@ TERMINAL = ("CONFIRMED", "PAYMENT_DECLINED", "PAYMENT_FAILED", "REFUNDED")
 # States the client can be answered with. PAYMENT_UNKNOWN gets "202, still working".
 ANSWERABLE = TERMINAL + ("PAYMENT_UNKNOWN",)
 
+# A PAYMENT_UNKNOWN order that is still unknown after this many checks, or this long,
+# gets flagged for a human. It keeps retrying: we never decide about money on a guess.
+STUCK_ATTEMPTS = 10
+STUCK_AFTER_S = 600
+REVIEW_NOTE = "needs manual review"
+_STUCK = f"""o.status = 'PAYMENT_UNKNOWN'
+             AND (o.attempts >= {STUCK_ATTEMPTS}
+                  OR o.created_at < now() - interval '{STUCK_AFTER_S} seconds')"""
+
 HTTP_STATUS = {
     "CONFIRMED": 201,
     "PAYMENT_DECLINED": 402,
@@ -164,3 +173,25 @@ def _log(cur, order_id, frm, to, note, replica) -> None:
            VALUES (%s, %s, %s, %s, %s)""",
         (order_id, frm, to, note, replica),
     )
+
+
+def flag_if_stuck(cur, order_id, replica: str) -> bool:
+    """Write a one-time "needs manual review" event if the order is stuck. Returns True
+    when this call wrote it. Run by the lease owner, inside the transaction that parks."""
+    cur.execute(
+        f"""INSERT INTO order_events (order_id, from_status, to_status, note, replica)
+            SELECT o.id, o.status, o.status,
+                   %s || ': payment still unknown after ' || o.attempts || ' checks', %s
+            FROM orders o
+            WHERE o.id = %s AND {_STUCK}
+              AND NOT EXISTS (SELECT 1 FROM order_events e
+                              WHERE e.order_id = o.id AND e.note LIKE %s)
+            RETURNING id""",
+        (REVIEW_NOTE, replica, order_id, REVIEW_NOTE + "%"),
+    )
+    return cur.fetchone() is not None
+
+
+def count_stuck() -> int:
+    """Orders that match the stuck rule right now (the stuck_unknown_orders gauge)."""
+    return db.fetch_one(f"SELECT COUNT(*)::int AS n FROM orders o WHERE {_STUCK}")["n"]

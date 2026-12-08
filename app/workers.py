@@ -58,6 +58,7 @@ class Workers:
         for order_id in due:
             self.runner.run(order_id, owner)
             metrics.RECOVERED.inc()
+        metrics.STUCK_UNKNOWN.set(orders.count_stuck())
         return len(due)
 
     def heartbeat_once(self) -> None:
