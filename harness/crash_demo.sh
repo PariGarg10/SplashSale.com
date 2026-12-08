@@ -31,12 +31,14 @@ for attempt in 1 2 3 4 5; do
 done
 cat /tmp/crash_demo_body; echo
 
-ORDER=$(curl -s -H "Idempotency-Key: $KEY" -H 'Content-Type: application/json' -d "$BODY" \
-  localhost:8080/checkout | python3 -c 'import json,sys; print(json.load(sys.stdin)["order_id"])')
+# Pull the order id out of the JSON answer (plain sed, so the laptop needs no Python).
+ORDER=$(sed -n 's/.*"order_id":"\([^"]*\)".*/\1/p' /tmp/crash_demo_body)
 echo "== saga history of $ORDER"
-python3 - "$ORDER" <<'PY'
-import json, sys, urllib.request
-order = json.load(urllib.request.urlopen(f"http://localhost:8080/orders/{sys.argv[1]}"))
+# Printed from inside the harness container, which has Python.
+docker compose run --rm -T harness python - "$ORDER" <<'PY'
+import sys
+from common import client
+order = client().get(f"/orders/{sys.argv[1]}").json()
 for e in order["history"]:
     print(f"  {e['from_status'] or '-':>16} -> {e['to_status']:<10} by {e['replica']:<14} {e['note']}")
 PY
